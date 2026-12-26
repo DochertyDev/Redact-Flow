@@ -5,12 +5,18 @@ from typing import Dict, List, Optional
 from uuid import UUID, uuid4
 
 from app.models.requests import TokenUpdate
+from app.services.exports import Export, Restoration, prepare_export
 
 logger = logging.getLogger(__name__)
 
 
 # Retired values can overlap across edits. Bound their total even with TTL renewal.
 MAX_RETIRED_CHARS = 2_000_000
+MAX_EXPORTS = 10
+
+
+class ExportUnavailable(Exception):
+    """No matching export in this live session."""
 
 
 class EditConflict(Exception):
@@ -23,7 +29,10 @@ class TokenMapData:
     original text, and active occurrences. Published snapshots are never edited in place.
     """
 
-    def __init__(self, mappings: Dict[str, Dict], original_text: str, tokens_info_raw: List[Dict], ttl_seconds: int):
+    def __init__(self, mappings: Dict[str, Dict], original_text: str, tokens_info_raw: List[Dict], ttl_seconds: int,
+                 revision: int = 1, exports: tuple[Export, ...] = ()):
+        self.revision = revision
+        self.exports = exports
         self.mappings = mappings
         self.original_text = original_text
         self.tokens_info_raw = tokens_info_raw
@@ -134,6 +143,33 @@ class TokenMapService:
             if current is not expected:
                 raise EditConflict
             self.token_maps[token_map_id] = TokenMapData(
-                token_mapping, expected.original_text, tokens_info, self.ttl_seconds
+                token_mapping, expected.original_text, tokens_info, self.ttl_seconds,
+                current.revision + 1, current.exports,
             )
             return True
+
+    def issue_export(self, token_map_id: UUID, revision: int) -> Export:
+        entry = self.get_token_map_entry(token_map_id)
+        if entry is None:
+            raise ExportUnavailable
+        if entry.revision != revision:
+            raise EditConflict
+
+        # Render outside the lock, then check liveness and revision at publication.
+        snapshot = prepare_export(revision, entry.original_text, entry.tokens_info_raw)
+        with self._lock:
+            current = self.token_maps.get(token_map_id)
+            if current is None or current.is_expired():
+                raise ExportUnavailable
+            if current is not entry or any(e.namespace == snapshot.namespace for e in entry.exports):
+                raise EditConflict
+            entry.exports = (*entry.exports, snapshot)[-MAX_EXPORTS:]
+            return snapshot
+
+    def restore_export(self, token_map_id: UUID, namespace: str, reply: str) -> Restoration:
+        entry = self.get_token_map_entry(token_map_id)
+        if entry is not None:
+            for snapshot in entry.exports:
+                if snapshot.namespace == namespace:
+                    return snapshot.restore(reply)
+        raise ExportUnavailable
