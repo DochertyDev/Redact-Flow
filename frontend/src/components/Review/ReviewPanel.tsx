@@ -8,7 +8,7 @@ import { Card } from '../common/Card';
 import { Button } from '../common/Button';
 import { Tooltip } from '../common/Tooltip';
 import { highlightTokens } from '../../utils/textHighlighter';
-import { apiService } from '../../services/api';
+import { apiService, recoveryMessage } from '../../services/api';
 import { TokenInfo } from '../../types';
 import { Download, ArrowRight, Maximize, BrushCleaning, Copy } from 'lucide-react';
 
@@ -45,37 +45,35 @@ export const ReviewPanel: React.FC = () => {
     currentDocument,
     selectionRange,
     setError,
-    setTokens,
-    setCurrentStep,
+    completeReview,
+    failReview,
+    goToNextStep,
+    popupState,
     openPopup,
     closePopup,
     setSelectionRange,
     isLoading,
-    setLoading,
-    setSanitizedText,
-    setTokenMapId,
+    beginRequest,
     revertingToken,
-    setRevertingToken,
     successMessage,
     setSuccessMessage,
   } = useAppStore();
 
+  const canExport = !!sanitizedText && !!tokenMapId && !isLoading && !revertingToken && !popupState;
+
   const handleSanitize = async () => {
-    if (!currentDocument) {
+    if (!currentDocument || isLoading || tokenMapId) {
       return;
     }
 
-    setLoading(true);
-    setError(null);
+    const request = beginRequest();
     try {
       const response = await apiService.sanitize(currentDocument.text);
-      setSanitizedText(response.sanitized_text);
-      setTokenMapId(response.token_map_id);
-      setTokens(response.tokens);
-    } catch {
-      setError('Failed to sanitize document.');
+      if (request.current()) completeReview(response);
+    } catch (error) {
+      if (request.current()) failReview(recoveryMessage(error));
     } finally {
-      setLoading(false);
+      request.finish();
     }
   };
 
@@ -88,7 +86,7 @@ export const ReviewPanel: React.FC = () => {
   const sanitizedPlaceholderTokens = useMemo(() => generateSanitizedPlaceholderTokens(sanitizedText, tokens), [sanitizedText, tokens]);
 
   const handleTextSelection = () => {
-    if (!originalTextRef.current || !currentDocument) return;
+    if (!originalTextRef.current || !currentDocument || !canExport) return;
 
     const selection = window.getSelection();
     if (!selection || selection.rangeCount === 0 || selection.toString().trim() === '') {
@@ -137,37 +135,33 @@ export const ReviewPanel: React.FC = () => {
   };
 
   const handleTokenClick = async (token: TokenInfo) => {
-    if (!currentDocument || !tokenMapId || revertingToken) {
+    if (!currentDocument || !canExport) {
       return; // Prevent multiple simultaneous reverts
     }
 
-    setRevertingToken(token.token);
-    setError(null);
+    const request = beginRequest(token.token);
 
     try {
-      const response = await apiService.revertToken(tokenMapId, token.token, currentDocument.text);
+      const response = await apiService.revertToken(tokenMapId, token.token, currentDocument.text, tokens);
       
-      // Update the state with the new sanitized text and tokens
-      setSanitizedText(response.sanitized_text);
-      setTokens(response.tokens);
-      
-    } catch {
-      setError('Failed to revert token.');
+      if (request.current()) completeReview(response);
+    } catch (error) {
+      if (request.current()) failReview(recoveryMessage(error) + ' Sanitize again and recheck manual edits.');
     } finally {
-      setRevertingToken(null);
+      request.finish();
     }
   };
 
 
 
   const handleDownloadSanitized = () => {
-    if (sanitizedText && currentDocument) {
+    if (canExport && currentDocument) {
       downloadTextFile(sanitizedText, `sanitized_${currentDocument.filename}`);
     }
   };
 
   const handleCopySanitized = async () => {
-    if (sanitizedText) {
+    if (canExport) {
       try {
         await navigator.clipboard.writeText(sanitizedText);
         setSuccessMessage('Sanitized text copied to clipboard!');
@@ -229,9 +223,9 @@ export const ReviewPanel: React.FC = () => {
               <div className="flex flex-col md:flex-row gap-6 h-full">
                 {/* Original Document Card for Manual Selection */}
                 <Card className={`p-6 relative flex flex-col h-full transition-all duration-300 ease-in-out ${
-                  enlargedPanel === 'sanitized' ? 'w-16' : enlargedPanel === 'original' ? 'flex-1' : 'flex-1'
+                  enlargedPanel === 'sanitized' && sanitizedText ? 'w-16' : enlargedPanel === 'original' ? 'flex-1' : 'flex-1'
                 }`}>
-                  {enlargedPanel === 'sanitized' ? (
+                  {enlargedPanel === 'sanitized' && sanitizedText ? (
                     <div className="flex flex-col items-center h-full w-full pt-4">
                       <Tooltip content="Restore Original Document">
                         <Button
@@ -258,8 +252,8 @@ export const ReviewPanel: React.FC = () => {
                               <Maximize size={20} />
                             </Button>
                           </Tooltip>
-                          <Button onClick={handleSanitize} loading={isLoading} disabled={!currentDocument || isLoading || sanitizedText !== ''}>
-                            {isLoading ? 'Sanitizing...' : (
+                          <Button onClick={handleSanitize} loading={isLoading && !tokenMapId} disabled={!currentDocument || isLoading || sanitizedText !== ''}>
+                            {isLoading && !tokenMapId ? 'Sanitizing...' : (
                               <span className="flex items-center justify-center">
                                 <BrushCleaning size={20} className="mr-2" />
                                 Sanitize
@@ -318,8 +312,9 @@ export const ReviewPanel: React.FC = () => {
                           </Tooltip>
                           <Tooltip content="Copy Sanitized Text">
                             <Button
+                              aria-label="Copy Sanitized Text"
                               onClick={handleCopySanitized}
-                              disabled={!sanitizedText}
+                              disabled={!canExport}
                               variant="secondary"
                               className="!p-3"
                             >
@@ -328,8 +323,9 @@ export const ReviewPanel: React.FC = () => {
                           </Tooltip>
                           <Tooltip content="Download Sanitized File">
                             <Button
+                              aria-label="Download Sanitized File"
                               onClick={handleDownloadSanitized}
-                              disabled={!sanitizedText}
+                              disabled={!canExport}
                               variant="secondary"
                               className="!p-3"
                             >
@@ -338,8 +334,8 @@ export const ReviewPanel: React.FC = () => {
                           </Tooltip>
                           <Tooltip content="Proceed to Detokenization">
                             <Button
-                              onClick={() => setCurrentStep(3)}
-                              disabled={!sanitizedText}
+                              onClick={goToNextStep}
+                              disabled={!canExport}
                               className="!p-3"
                             >
                               <ArrowRight size={20} />
@@ -352,7 +348,7 @@ export const ReviewPanel: React.FC = () => {
                         className="glass-panel p-4 rounded-lg flex-1 overflow-auto text-gray-700 whitespace-pre-wrap"
                         onScroll={() => handleScroll('sanitized')}
                       >
-                        {highlightedSanitizedText.map((segment, index) => (
+                        {isLoading ? <span role="status">Updating redactions…</span> : highlightedSanitizedText.map((segment, index) => (
                           <TokenHighlight key={index} segment={segment} onTokenClick={handleTokenClick} />
                         ))}
                       </div>
@@ -367,7 +363,7 @@ export const ReviewPanel: React.FC = () => {
                 )}
               </div>
             </div>
-            {sanitizedText && (
+            {sanitizedText && !isLoading && (
             <TokenSidebar
               isOpen={isSidebarOpen}
               onToggle={() => setIsSidebarOpen(!isSidebarOpen)}

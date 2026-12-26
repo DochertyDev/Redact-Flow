@@ -91,7 +91,9 @@ export interface TokenUpdateRequest {
 }
 
 export interface ErrorResponse {
-  detail: string;
+  code: string;
+  message: string;
+  details?: Record<string, unknown> | null;
 }
 
 export type AppState = {
@@ -107,6 +109,5 @@ export type AppState = {
   successMessage: string | null;
   popupState: PopupState | null;
   selectionRange: { start: number; end: number } | null;
-  isForwardNavigationDisabled: boolean;
   revertingToken: string | null;
 }

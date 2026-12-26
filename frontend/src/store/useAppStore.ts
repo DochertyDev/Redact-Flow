@@ -1,15 +1,14 @@
 import { create } from 'zustand';
-import { AppState, Document, TokenInfo, PopupState } from '../types/index.ts';
+import { AppState, Document, SanitizeResponse, PopupState } from '../types/index.ts';
 
 interface AppStore extends AppState {
   setCurrentDocument: (doc: Document | null) => void;
-  setSanitizedText: (text: string) => void;
-  setTokenMapId: (id: string) => void;
-  setTokens: (tokens: TokenInfo[]) => void;
+  completeReview: (response: SanitizeResponse) => void;
+  failReview: (message: string) => void;
   setLlmOutput: (output: string) => void;
   setDetokenizedText: (text: string) => void;
-  setCurrentStep: (step: number) => void;
-  setLoading: (isLoading: boolean) => void;
+  activeRequest: symbol | null;
+  beginRequest: (revertingToken?: string | null) => { current: () => boolean; finish: () => void };
   setError: (error: string | null) => void;
   setSuccessMessage: (message: string | null) => void;
   resetState: () => void;
@@ -21,14 +20,13 @@ interface AppStore extends AppState {
   setSelectionRange: (range: { start: number; end: number } | null) => void;
   goToNextStep: () => void;
   goToPreviousStep: () => void;
-  isForwardNavigationDisabled: boolean;
-  setForwardNavigationDisabled: (isDisabled: boolean) => void;
   // Token revert state
   revertingToken: string | null;
-  setRevertingToken: (token: string | null) => void;
 }
 
-const initialState: AppState = {
+const idle = { activeRequest: null, isLoading: false, revertingToken: null };
+const initialState = {
+  ...idle,
   currentDocument: null,
   sanitizedText: '',
   tokenMapId: '',
@@ -36,25 +34,49 @@ const initialState: AppState = {
   llmOutput: '',
   detokenizedText: '',
   currentStep: 1,
-  isLoading: false,
   error: null,
   successMessage: null,
   popupState: null, // Initial state for popup
   selectionRange: null, // Initial state for selection highlight
-  isForwardNavigationDisabled: false,
-  revertingToken: null,
 };
+
+export function canAdvance(state: AppState) {
+  if (state.isLoading || state.revertingToken || state.popupState) return false;
+  switch (state.currentStep) {
+    case 1: return !!state.currentDocument;
+    case 2: return !!state.sanitizedText && !!state.tokenMapId;
+    case 3: return !!state.detokenizedText;
+    default: return false;
+  }
+}
 
 export const useAppStore = create<AppStore>((set, get) => ({
   ...initialState,
-  setCurrentDocument: (doc) => set({ currentDocument: doc, popupState: null, selectionRange: null }), // Close popup on new doc
-  setSanitizedText: (text) => set({ sanitizedText: text }),
-  setTokenMapId: (id) => set({ tokenMapId: id }),
-  setTokens: (tokens) => set({ tokens: tokens }),
-  setLlmOutput: (output) => set({ llmOutput: output }),
+  setCurrentDocument: (doc) => set({ ...initialState, currentDocument: doc }),
+  completeReview: (response) => set({
+    ...idle,
+    sanitizedText: response.sanitized_text,
+    tokenMapId: response.token_map_id,
+    tokens: response.tokens,
+    llmOutput: '',
+    detokenizedText: '',
+    error: null,
+  }),
+  failReview: (error) => set({
+    ...initialState, currentDocument: get().currentDocument, currentStep: 2, error,
+  }),
+  setLlmOutput: (output) => set({ ...idle, llmOutput: output, detokenizedText: '', error: null }),
   setDetokenizedText: (text) => set({ detokenizedText: text }),
-  setCurrentStep: (step) => set({ currentStep: step, popupState: null, selectionRange: null }), // Close popup on step change
-  setLoading: (isLoading) => set({ isLoading: isLoading }),
+  // Replacement inputs and resets revoke ownership, including late finally blocks.
+  beginRequest: (revertingToken = null) => {
+    const activeRequest = Symbol();
+    const current = () => get().activeRequest === activeRequest;
+    set({ activeRequest, isLoading: true, revertingToken, error: null, successMessage: null });
+    return {
+      current,
+      finish: () => { if (current()) set(idle); },
+    };
+  },
   setError: (error) => set({ error: error }),
   setSuccessMessage: (message) => set({ successMessage: message }),
   resetState: () => set(initialState),
@@ -62,18 +84,19 @@ export const useAppStore = create<AppStore>((set, get) => ({
   openPopup: (state) => set({ popupState: state }),
   closePopup: () => set({ popupState: null, selectionRange: null }),
   setSelectionRange: (range) => set({ selectionRange: range }),
-  setForwardNavigationDisabled: (isDisabled: boolean) => set({ isForwardNavigationDisabled: isDisabled }),
   goToNextStep: () => {
     const { currentStep } = get();
-    if (currentStep < 4) {
+    if (canAdvance(get())) {
       set({ currentStep: currentStep + 1, popupState: null, selectionRange: null });
     }
   },
   goToPreviousStep: () => {
     const { currentStep } = get();
-    if (currentStep > 1) {
-      set({ currentStep: currentStep - 1, popupState: null, selectionRange: null });
+    if (get().isLoading || get().revertingToken) return;
+    if (currentStep === 2) {
+      set(initialState);
+    } else if (currentStep > 2) {
+      set({ currentStep: currentStep - 1, error: null, popupState: null, selectionRange: null });
     }
   },
-  setRevertingToken: (token) => set({ revertingToken: token }),
 }));

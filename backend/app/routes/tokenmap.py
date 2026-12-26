@@ -70,6 +70,11 @@ async def delete_token_map_endpoint(request: Request, token_map_id: str):
         return JSONResponse(content=error_response, status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
+def _missing_map():
+    error = ErrorResponse(code="TOKEN_MAP_NOT_FOUND", message="Token map not found or expired.")
+    return JSONResponse(content=error.model_dump(), status_code=status.HTTP_404_NOT_FOUND)
+
+
 @router.post("/tokens/manual", status_code=status.HTTP_200_OK, summary="Manually add a token")
 async def manual_tokenization_endpoint(request: Request, manual_token_request: ManualTokenRequest):
     """
@@ -82,11 +87,7 @@ async def manual_tokenization_endpoint(request: Request, manual_token_request: M
         # 1. Retrieve the existing token map and original text
         token_map_entry = token_map_service.get_token_map_entry(manual_token_request.token_map_id)
         if not token_map_entry:
-            error_response = ErrorResponse(
-                code="TOKEN_MAP_NOT_FOUND",
-                message="Token map not found or expired.",
-            ).model_dump()
-            return JSONResponse(content=error_response, status_code=status.HTTP_404_NOT_FOUND)
+            return _missing_map()
 
         original_text = token_map_entry.original_text
         existing_results = token_map_entry.tokens_info_raw # This is a list of RecognizerResult objects
@@ -117,13 +118,14 @@ async def manual_tokenization_endpoint(request: Request, manual_token_request: M
         )
 
         # 4. Update the token map service with the new data
-        token_map_service.update_token_map_entry_after_manual_tokenization(
+        if not token_map_service.update_token_map_entry_after_manual_tokenization(
             token_map_id=manual_token_request.token_map_id,
             sanitized_text=sanitized_text,
             token_mapping=token_mapping,
             tokens_info=tokens_info,
             tokens_info_raw=tokens_info # This is List[Dict]
-        )
+        ):
+            return _missing_map()
 
         logger.info("Manual token added to token map.")
         return SanitizeResponse(
@@ -164,11 +166,7 @@ async def revert_token_endpoint(request: Request, revert_token_request: RevertTo
         # 1. Retrieve the existing token map and original text
         token_map_entry = token_map_service.get_token_map_entry(revert_token_request.token_map_id)
         if not token_map_entry:
-            error_response = ErrorResponse(
-                code="TOKEN_MAP_NOT_FOUND",
-                message="Token map not found or expired.",
-            ).model_dump()
-            return JSONResponse(content=error_response, status_code=status.HTTP_404_NOT_FOUND)
+            return _missing_map()
 
         original_text = token_map_entry.original_text
         existing_results = token_map_entry.tokens_info_raw  # List of dict representations
@@ -188,13 +186,14 @@ async def revert_token_endpoint(request: Request, revert_token_request: RevertTo
         )
 
         # 4. Update the token map service with the new data
-        token_map_service.update_token_map_entry_after_manual_tokenization(
+        if not token_map_service.update_token_map_entry_after_manual_tokenization(
             token_map_id=revert_token_request.token_map_id,
             sanitized_text=sanitized_text,
             token_mapping=token_mapping,
             tokens_info=tokens_info,
             tokens_info_raw=tokens_info  # Updated list of dicts
-        )
+        ):
+            return _missing_map()
 
         logger.info("Token reverted.")
         return SanitizeResponse(

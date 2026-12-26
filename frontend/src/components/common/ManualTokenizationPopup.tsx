@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useAppStore } from '../../store/useAppStore';
-import { apiService } from '../../services/api';
+import { apiService, recoveryMessage } from '../../services/api';
 import { Button } from './Button';
 
 export const ManualTokenizationPopup: React.FC = () => {
@@ -9,9 +9,10 @@ export const ManualTokenizationPopup: React.FC = () => {
     popupState,
     closePopup,
     tokenMapId,
-    setSanitizedText,
-    setTokens,
-    setLoading,
+    completeReview,
+    failReview,
+    beginRequest,
+    tokens,
     setSuccessMessage,
     isLoading,
   } = useAppStore();
@@ -33,14 +34,14 @@ export const ManualTokenizationPopup: React.FC = () => {
   }, [popupState, manualEntityType, tokenMapId]);
 
   const handleManualTokenize = async () => {
+    if (isLoading) return;
     if (!currentDocument || !isFormValid()) {
       setLocalError('Missing data for manual tokenization.');
       return;
     }
 
-    setLoading(true);
+    const request = beginRequest();
     setLocalError(null);
-    setSuccessMessage(null);
     try {
       const response = await apiService.manualTokenize(
         tokenMapId,
@@ -48,27 +49,17 @@ export const ManualTokenizationPopup: React.FC = () => {
         manualEntityType,
         popupState!.start,
         popupState!.end,
-        currentDocument.text
+        currentDocument.text,
+        tokens
       );
-      setSanitizedText(response.sanitized_text);
-      setTokens(response.tokens);
-      
-      // Show success message with additional occurrences info
-      if (response.additional_occurrences !== undefined && response.additional_occurrences > 0) {
-        setSuccessMessage(
-          `Tokenized "${popupState!.text}" and found ${response.additional_occurrences} additional occurrence${response.additional_occurrences === 1 ? '' : 's'}`
-        );
-      } else {
-        setSuccessMessage(`Successfully tokenized "${popupState!.text}"`);
-      }
-      
+      if (!request.current()) return;
+      completeReview(response);
+      setSuccessMessage('Redaction applied. Review the updated document.');
       closePopup();
     } catch (err: unknown) {
-      const errorMessage = err instanceof Error ? err.message : 'Failed to manually tokenize text.';
-      setLocalError(errorMessage);
-      // Don't close the popup on error so user can see the error and try again
+      if (request.current()) failReview(recoveryMessage(err) + ' Sanitize again and recheck manual edits.');
     } finally {
-      setLoading(false);
+      request.finish();
     }
   };
 
@@ -112,7 +103,7 @@ export const ManualTokenizationPopup: React.FC = () => {
         <Button onClick={handleManualTokenize} disabled={!isFormValid()} loading={isLoading} small>
           Tokenize Manually
         </Button>
-        <Button onClick={closePopup} variant="secondary" small>
+        <Button disabled={isLoading} onClick={closePopup} variant="secondary" small>
           Cancel
         </Button>
       </div>

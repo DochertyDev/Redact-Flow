@@ -21,7 +21,7 @@ declare global {
 }
 
 function App() {
-  const { currentStep, setCurrentStep, setCurrentDocument, setError } = useAppStore();
+  const { currentStep, goToNextStep, setCurrentDocument, error } = useAppStore();
   const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
 
   useEffect(() => {
@@ -45,11 +45,10 @@ function App() {
 
   const handleFileSelect = (doc: Document | null) => {
     setCurrentDocument(doc);
-    setError(null); // Clear any previous errors
   };
 
   const handleProceedToSanitize = () => {
-    setCurrentStep(2);
+    goToNextStep();
   };
 
   const stepContent: { [key: number]: { header: string; description: React.ReactNode; centered?: boolean } } = {
@@ -127,6 +126,11 @@ function App() {
               </div>
             )}
           </>
+        )}
+        {error && (
+          <div role="alert" className="mx-auto mb-4 max-w-2xl rounded-lg border border-red-400 bg-red-50 p-4 text-red-900">
+            {error}
+          </div>
         )}
         {renderStepComponent()}
       </main>
