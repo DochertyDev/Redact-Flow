@@ -133,7 +133,7 @@ export const DetokenizationView: React.FC = () => {
       try {
         await navigator.clipboard.writeText(detokenizedText);
         goToNextStep(); // Automatically move to download step
-      } catch (err) {
+      } catch {
         setError('Failed to copy text to clipboard.');
       }
     }
@@ -243,7 +243,7 @@ export const DetokenizationView: React.FC = () => {
               </Button>
             </Tooltip>
             <Tooltip content="Download Detokenized File">
-              <Button onClick={handleDownloadDetokenized} disabled={!detokenizedText || !currentDocument} className="!p-3">
+              <Button aria-label="Download Detokenized File" onClick={handleDownloadDetokenized} disabled={!detokenizedText || !currentDocument} className="!p-3">
                 <Download size={20} />
               </Button>
             </Tooltip>
