@@ -242,21 +242,23 @@ Once both are running, the application will typically be accessible in your web 
 
 ### Building the Desktop Installer
 
-If you have made changes to the application and want to create a new distributable installer for Windows, follow these steps:
+**Windows packaging is blocked from a clean clone.** The backend build script
+requires `backend/backend.spec`, which is ignored and absent. The PowerShell
+script also uses a hard-coded checkout path and deletes previous build outputs.
+Do not run it as a clean-clone setup step.
 
-1.  **Navigate to the `desktop` directory:**
+For a Windows build with a separately prepared, trusted backend from the same
+revision, place the **entire** PyInstaller output directory at
+`backend/dist/redactflow-backend/`, including `redactflow-backend.exe` and
+its runtime files. From the repository root, run `npm ci --prefix frontend`
+and `npm ci --prefix desktop`, then change to `desktop`.
 
-    ```bash
-    cd Redact-Flow/desktop
-    ```
-
-2.  **Run the distribution command:**
-
-    ```bash
-    npm run dist
-    ```
-
-    This command will automatically build the frontend, copy the necessary files, and create a new installer in the `desktop/dist` directory.
+- `npm run build` checks for the executable, builds the frontend and replaces
+  the tracked `desktop/renderer` snapshot with `frontend/dist`. Use a disposable
+  checkout. The check cannot verify backend freshness or completeness.
+- `npm run pack` (unpacked) and `npm run dist:win` (Windows installer) each run
+  that build before Electron Builder. The builder copies the backend directory
+  separately into `resources/backend`. The desktop build does not use `desktop/web`.
 
 ## 🛠️ Technologies Used
 
