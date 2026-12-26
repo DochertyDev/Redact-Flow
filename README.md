@@ -179,7 +179,9 @@ For the easiest way to run RedactFlow, download and install the pre-built deskto
 
 ### Running in Development (Docker)
 
-Compose publishes the UI and API on host loopback only (127.0.0.1, ports 5173 and 8000). The servers listen on all interfaces inside their containers for Docker networking. Use synthetic data and check the effective port bindings with `docker compose config`.
+Compose publishes the UI and API on host loopback only (127.0.0.1, ports 5173 and 8000). The servers listen on all interfaces inside their containers for Docker networking. Use synthetic data. The `docker compose config` command shows the configured bindings but cannot verify network isolation.
+
+Use Docker Engine 28.0.0 or newer for localhost isolation. [Docker warns](https://docs.docker.com/engine/network/port-publishing/) that on earlier versions, other devices on the same network segment may reach ports published to localhost.
 
 #### Prerequisites
 
