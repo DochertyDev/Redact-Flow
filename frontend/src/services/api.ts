@@ -14,12 +14,14 @@ function utf16Boundaries(text: string): number[] {
   return boundaries;
 }
 
+const mapIdPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+
 function toReviewResponse(
   data: BackendSanitizeResponse,
   text: string,
   boundaries = utf16Boundaries(text)
 ): SanitizeResponse {
-  if (typeof data.token_map_id !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(data.token_map_id) ||
+  if (typeof data.token_map_id !== 'string' || !mapIdPattern.test(data.token_map_id) ||
       !Number.isFinite(data.processing_time_ms) || !Array.isArray(data.tokens)) {
     throw new Error('Incomplete review response.');
   }
@@ -106,6 +108,14 @@ function validateEdit(
   return result;
 }
 
+export class InvalidScan extends Error {
+  readonly mapId: string;
+  constructor(id: string) {
+    super('Invalid scan response.');
+    this.mapId = id;
+  }
+}
+
 export class SessionExpired extends Error {}
 class RequestFailure extends Error {}
 
@@ -157,7 +167,14 @@ class ApiService {
 
   public async sanitize(text: string, config?: PresidioConfig): Promise<SanitizeResponse> {
     const response = await this.api.post<BackendSanitizeResponse>('/sanitize', { text, presidio_config: config });
-    return toReviewResponse(response.data, text);
+    try {
+      return toReviewResponse(response.data, text);
+    } catch (error) {
+      // Only a scan allocates a new map. Never delete an ID from an invalid edit.
+      const id = response.data?.token_map_id;
+      if (typeof id === 'string' && mapIdPattern.test(id)) throw new InvalidScan(id);
+      throw error;
+    }
   }
 
   public async detokenize(tokenMapId: string, llm_output: string): Promise<DetokenizeResponse> {

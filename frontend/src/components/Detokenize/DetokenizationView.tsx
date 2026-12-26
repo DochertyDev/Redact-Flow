@@ -142,10 +142,13 @@ export const DetokenizationView: React.FC = () => {
 
   const handleCopyDetokenized = async () => {
     if (detokenizedText) {
+      const snapshot = useAppStore.getState();
       try {
         await navigator.clipboard.writeText(detokenizedText);
+        if (snapshot !== useAppStore.getState()) return;
         goToNextStep(); // Automatically move to download step
       } catch {
+        if (snapshot !== useAppStore.getState()) return;
         setError('Failed to copy text to clipboard.');
       }
     }

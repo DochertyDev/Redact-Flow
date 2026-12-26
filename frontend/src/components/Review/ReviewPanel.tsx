@@ -3,12 +3,12 @@ import { TokenHighlight } from '../Sanitize/TokenHighlight';
 import { TokenSidebar } from './TokenSidebar';
 import { Toast } from '../common/Toast';
 import React, { useState, useRef, useMemo } from 'react';
-import { useAppStore } from '../../store/useAppStore';
+import { retireMap, useAppStore } from '../../store/useAppStore';
 import { Card } from '../common/Card';
 import { Button } from '../common/Button';
 import { Tooltip } from '../common/Tooltip';
 import { highlightTokens } from '../../utils/textHighlighter';
-import { apiService, recoveryMessage } from '../../services/api';
+import { apiService, InvalidScan, recoveryMessage } from '../../services/api';
 import { TokenInfo } from '../../types';
 import { Download, ArrowRight, Maximize, BrushCleaning, Copy } from 'lucide-react';
 
@@ -45,7 +45,9 @@ export const ReviewPanel: React.FC = () => {
     try {
       const response = await apiService.sanitize(currentDocument.text);
       if (request.current()) completeReview(response);
+      else void retireMap(response.token_map_id);
     } catch (error) {
+      if (error instanceof InvalidScan) void retireMap(error.mapId);
       if (request.current()) failReview(recoveryMessage(error));
     } finally {
       request.finish();
@@ -148,10 +150,13 @@ export const ReviewPanel: React.FC = () => {
 
   const handleCopySanitized = async () => {
     if (canExport) {
+      const snapshot = useAppStore.getState();
       try {
         await navigator.clipboard.writeText(sanitizedText);
+        if (snapshot !== useAppStore.getState()) return;
         setSuccessMessage('Sanitized text copied to clipboard!');
       } catch {
+        if (snapshot !== useAppStore.getState()) return;
         setError('Failed to copy text to clipboard.');
       }
     }

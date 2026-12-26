@@ -54,7 +54,15 @@ test('detokenize, download the restored document and start over', async ({ page 
   const button = await startOver.boundingBox();
   const card = await page.locator('.glass-card').filter({ has: startOver }).boundingBox();
   expect(Math.abs(button!.x + button!.width / 2 - card!.x - card!.width / 2)).toBeLessThan(10);
+  const deletion = page.waitForResponse(r => r.request().method() === 'DELETE');
   await startOver.click();
+  const removed = await deletion;
+  expect(removed.status()).toBe(200);
+  const restore = await page.request.post(new URL('../detokenize', removed.url()).href, {
+    data: { token_map_id: removed.url().split('/').pop(), text: sanitized },
+  });
+  expect(restore.status()).toBe(404);
+  expect((await restore.json()).code).toBe('TOKEN_MAP_NOT_FOUND');
   await expect(page.getByRole('heading', { name: 'Upload or Paste Document' })).toBeVisible();
   const proceed = page.getByRole('button', { name: 'Proceed to Sanitization' });
   await expect(proceed).toBeDisabled();

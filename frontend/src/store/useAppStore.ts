@@ -1,7 +1,10 @@
+import { apiService, SessionExpired } from '../services/api';
 import { create } from 'zustand';
 import { AppState, Document, SanitizeResponse, PopupState } from '../types/index.ts';
 
 interface AppStore extends AppState {
+  cleanupWarning: boolean;
+  dismissCleanupWarning: () => void;
   issued: ReadonlyMap<string, string>;
   setCurrentDocument: (doc: Document | null) => void;
   completeReview: (response: SanitizeResponse) => void;
@@ -54,6 +57,9 @@ export function canAdvance(state: AppState) {
 
 export const useAppStore = create<AppStore>((set, get) => ({
   ...initialState,
+  // A failed deletion concerns the backend, independent of the active document.
+  cleanupWarning: false,
+  dismissCleanupWarning: () => set({ cleanupWarning: false }),
   setCurrentDocument: (doc) => set({ ...initialState, currentDocument: doc }),
   completeReview: (response) => set(state => {
     // Retired bindings remain valid for older replies. Check both directions
@@ -118,3 +124,18 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }
   },
 }));
+
+// Observe ownership changes after the synchronous reset. Edits keep their map.
+// A late scan can also allocate a map that never entered the store.
+export async function retireMap(id: string) {
+  if (!id || id.toLowerCase() === useAppStore.getState().tokenMapId.toLowerCase()) return;
+  try {
+    await apiService.deleteTokenMap(id);
+  } catch (error) {
+    if (!(error instanceof SessionExpired)) useAppStore.setState({ cleanupWarning: true });
+  }
+}
+
+useAppStore.subscribe((state, previous) => {
+  if (previous.tokenMapId !== state.tokenMapId) void retireMap(previous.tokenMapId);
+});
