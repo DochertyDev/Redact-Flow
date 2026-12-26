@@ -1,11 +1,19 @@
+const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
 console.log('Building RedactFlow Desktop...');
 
+// Check the separate Windows build before replacing any renderer files.
+const backendExePath = path.join(__dirname, '..', 'backend', 'dist', 'redactflow-backend', 'redactflow-backend.exe');
+if (!fs.statSync(backendExePath, { throwIfNoEntry: false })?.isFile()) {
+  console.error('Missing Windows backend executable:', backendExePath);
+  console.error('A complete backend build is required. See "Building the Desktop Installer" in README.md.');
+  process.exit(1);
+}
+
 // Step 1: Build the frontend
 console.log('\n=== Step 1: Building Frontend ===');
-const { execSync } = require('child_process');
 
 try {
   console.log('Running: npm run build in frontend directory...');
@@ -24,6 +32,11 @@ console.log('\n=== Step 2: Copying Frontend Build ===');
 const frontendDistPath = path.join(__dirname, '..', 'frontend', 'dist');
 const desktopRendererPath = path.join(__dirname, 'renderer');
 
+if (!fs.statSync(path.join(frontendDistPath, 'index.html'), { throwIfNoEntry: false })?.isFile()) {
+  console.error('Frontend build did not produce dist/index.html');
+  process.exit(1);
+}
+
 // Remove old renderer directory if it exists
 if (fs.existsSync(desktopRendererPath)) {
   console.log('Removing old renderer directory...');
@@ -34,24 +47,3 @@ if (fs.existsSync(desktopRendererPath)) {
 console.log('Copying frontend build to desktop/renderer...');
 fs.cpSync(frontendDistPath, desktopRendererPath, { recursive: true });
 console.log('✓ Frontend copied to renderer directory');
-
-// Step 3: Update API calls in the frontend build to use dynamic port
-console.log('\n=== Step 3: Preparing Frontend for Desktop ===');
-console.log('Frontend is ready for desktop use');
-
-// Step 4: Verify backend exists
-console.log('\n=== Step 4: Verifying Backend ===');
-const backendExePath = path.join(__dirname, '..', 'backend', 'dist', 'redactflow-backend', 'redactflow-backend.exe');
-
-if (!fs.existsSync(backendExePath)) {
-  console.error('✗ Backend executable not found at:', backendExePath);
-  console.error('Please build the backend first using: cd backend && pyinstaller backend.spec --clean');
-  process.exit(1);
-}
-console.log('✓ Backend executable found');
-
-console.log('\n=== Build Complete ===');
-console.log('\nNext steps:');
-console.log('1. Install Electron dependencies: npm install');
-console.log('2. Test in development: npm start');
-console.log('3. Build installer: npm run dist:win');
