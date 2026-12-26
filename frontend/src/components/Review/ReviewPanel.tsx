@@ -61,28 +61,21 @@ export const ReviewPanel: React.FC = () => {
   } = useAppStore();
 
   const handleSanitize = async () => {
-    console.log('handleSanitize called');
     if (!currentDocument) {
-      console.log('currentDocument is null, returning');
       return;
     }
 
     setLoading(true);
     setError(null);
     try {
-      console.log('Calling apiService.sanitize with document:', currentDocument.text);
       const response = await apiService.sanitize(currentDocument.text);
-      console.log('API response received:', response);
       setSanitizedText(response.sanitized_text);
       setTokenMapId(response.token_map_id);
       setTokens(response.tokens);
-      console.log('State updated: sanitizedText, tokenMapId, tokens');
-    } catch (err: unknown) {
-      console.error('Error during sanitization:', err);
-      setError(err instanceof Error ? err.message : 'Failed to sanitize document.');
+    } catch {
+      setError('Failed to sanitize document.');
     } finally {
       setLoading(false);
-      console.log('Sanitization process finished');
     }
   };
 
@@ -152,17 +145,14 @@ export const ReviewPanel: React.FC = () => {
     setError(null);
 
     try {
-      console.log('Reverting token:', token.token);
       const response = await apiService.revertToken(tokenMapId, token.token);
       
       // Update the state with the new sanitized text and tokens
       setSanitizedText(response.sanitized_text);
       setTokens(response.tokens);
       
-      console.log('Token reverted successfully');
-    } catch (err: unknown) {
-      console.error('Error reverting token:', err);
-      setError(err instanceof Error ? err.message : 'Failed to revert token.');
+    } catch {
+      setError('Failed to revert token.');
     } finally {
       setRevertingToken(null);
     }
