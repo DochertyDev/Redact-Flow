@@ -75,7 +75,7 @@ def _save_review(state, map_id, entry, results, additional_occurrences=None):
         entry.original_text, results, issued=entry.mappings
     )
     response = SanitizeResponse(
-        sanitized_text=text, token_map_id=map_id, tokens=tokens,
+        revision=entry.revision + 1, sanitized_text=text, token_map_id=map_id, tokens=tokens,
         processing_time_ms=0.0, additional_occurrences=additional_occurrences,
     )
     if not state.token_map_service.update_token_map_entry_after_manual_tokenization(

@@ -6,6 +6,14 @@ from app.main import app
 from uuid import UUID
 
 
+def issue(client, review):
+    ref = {"token_map_id": review["token_map_id"]}
+    result = client.post("/api/exports", json={**ref, "revision": review["revision"]})
+    assert result.status_code == 200
+    data = result.json()
+    return {**ref, "namespace": data["namespace"], "text": data["payload"]}
+
+
 @pytest.fixture(scope="module")
 def client():
     # Ensure the app is properly initialized for testing
@@ -51,16 +59,11 @@ def test_detokenize_text(client):
     )
     assert sanitize_response.status_code == 200
     sanitize_data = sanitize_response.json()
-    token_map_id = sanitize_data["token_map_id"]
-    sanitized_text = sanitize_data["sanitized_text"]
 
     # Now, detokenize the sanitized text
     detokenize_response = client.post(
         "/api/detokenize",
-        json={
-            "token_map_id": token_map_id,
-            "text": sanitized_text
-        }
+        json=issue(client, sanitize_data)
     )
     assert detokenize_response.status_code == 200
     detokenize_data = detokenize_response.json()
@@ -72,7 +75,7 @@ def test_detokenize_text_invalid_token_map_id(client):
         "/api/detokenize",
         json={
             "token_map_id": "00000000-0000-0000-0000-000000000000",
-            "text": "Some text with [PERSON_1]"
+            "namespace": "a" * 32, "text": "Some text with [PERSON_1]"
         }
     )
     assert response.status_code == 404
@@ -114,13 +117,9 @@ def test_update_token_map(client):
     assert "Jane Smith" not in update_response.text
 
     # The legacy correction path cannot rebind a previously exported token.
-    sanitized_text = sanitize_data["sanitized_text"]
     detokenize_response = client.post(
         "/api/detokenize",
-        json={
-            "token_map_id": token_map_id,
-            "text": sanitized_text
-        }
+        json=issue(client, sanitize_data)
     )
     assert detokenize_response.status_code == 200
     detokenize_data = detokenize_response.json()
@@ -150,7 +149,7 @@ def test_delete_token_map(client):
         "/api/detokenize",
         json={
             "token_map_id": token_map_id,
-            "text": "Some text with [PERSON_1]"
+            "namespace": "a" * 32, "text": "Some text with [PERSON_1]"
         }
     )
     assert response.status_code == 404
@@ -171,9 +170,7 @@ def test_sanitize_labelled_ssn_round_trip(client, label):
     assert token["token"] == "[US_SSN_1]"
     assert text[token["start"]:token["end"]] == token["original_value"] == value
 
-    restored = client.post("/api/detokenize", json={
-        "token_map_id": data["token_map_id"], "text": data["sanitized_text"],
-    })
+    restored = client.post("/api/detokenize", json=issue(client, data))
     assert restored.status_code == 200
     assert restored.json()["detokenized_text"] == text
 
@@ -208,9 +205,7 @@ def test_overlapping_detections_round_trip(client, monkeypatch):
     assert data["sanitized_text"] == "<[B_1]>|<[B_1]>"
     assert [(t["start"], t["end"]) for t in data["tokens"]] == [(1, 8), (11, 18)]
 
-    restored = client.post("/api/detokenize", json={
-        "token_map_id": data["token_map_id"], "text": data["sanitized_text"],
-    })
+    restored = client.post("/api/detokenize", json=issue(client, data))
     assert restored.status_code == 200
     assert restored.json()["detokenized_text"] == text
 
@@ -258,9 +253,7 @@ def test_unicode_offsets_and_restore(client):
     manual = response.json()
     assert manual["sanitized_text"] == "🙂 [ID_1] [EMAIL_ADDRESS_1] x[ID_1]🚀"
     assert [text[t["start"]:t["end"]] for t in manual["tokens"]] == [value, email, value]
-    restored = client.post("/api/detokenize", json={
-        "token_map_id": map_id, "text": manual["sanitized_text"],
-    })
+    restored = client.post("/api/detokenize", json=issue(client, manual))
     assert restored.json()["detokenized_text"] == text
     reverted = client.post("/api/tokens/revert", json={
         "token_map_id": map_id, "token": "[ID_1]",
@@ -301,9 +294,7 @@ def test_overlapping_unicode_spans_cover_the_union(client, monkeypatch):
     assert result["sanitized_text"] == "🙂<[A_1]>🚀"
     token, = result["tokens"]
     assert (token["start"], token["end"], token["original_value"]) == (2, 8, "a𐐀e\u0301🧭b")
-    restored = client.post("/api/detokenize", json={
-        "token_map_id": result["token_map_id"], "text": result["sanitized_text"],
-    })
+    restored = client.post("/api/detokenize", json=issue(client, result))
     assert restored.json()["detokenized_text"] == text
 
 
@@ -332,9 +323,9 @@ def test_issued_tokens_survive_review_history(client, monkeypatch):
     def check(review, expected):
         assert review["token_map_id"] == ref["token_map_id"]
         assert review["sanitized_text"] == expected
-        exports.append(expected)
+        exports.append(issue(client, review))
         for version in exports:
-            restored = client.post("/api/detokenize", json={**ref, "text": version})
+            restored = client.post("/api/detokenize", json=version)
             assert restored.status_code == 200
             assert restored.json()["detokenized_text"] == text
 
@@ -365,7 +356,7 @@ def test_issued_tokens_survive_review_history(client, monkeypatch):
     check(add("red", "NEW"), "🙂 [ID_5] [ID_1] [ID_1] [ID_4] [ID_2] green")
     check(add("[ID_2] green"), "🙂 [ID_5] [ID_1] [ID_1] [ID_4] [ID_6]")
     assert client.delete("/api/tokens/" + ref["token_map_id"]).status_code == 200
-    assert client.post("/api/detokenize", json={**ref, "text": exports[0]}).status_code == 404
+    assert client.post("/api/detokenize", json=exports[0]).status_code == 404
 
 
 def test_retirement_limit_leaves_live_review_intact(client, monkeypatch):
@@ -378,5 +369,30 @@ def test_retirement_limit_leaves_live_review_intact(client, monkeypatch):
     assert response.status_code == 409
     assert "pilot" not in response.text
     assert service.get_token_map_entry(UUID(ref["token_map_id"])) is snapshot
-    restored = client.post("/api/detokenize", json={**ref, "text": scan["sanitized_text"]})
+    restored = client.post("/api/detokenize", json=issue(client, scan))
     assert restored.json()["detokenized_text"] == "pilot@example.com"
+
+
+def test_export_selection_is_required_and_scoped(client):
+    def scan(value):
+        return client.post("/api/sanitize", json={"text": value}).json()
+
+    a, b = scan("first@example.com"), scan("second@example.com")
+    assert a["sanitized_text"] == b["sanitized_text"] == "[EMAIL_ADDRESS_1]"
+    first, second = issue(client, a), issue(client, b)
+    endpoint = "/api/detokenize"
+    assert client.post(endpoint, json={"token_map_id": a["token_map_id"], "text": first["text"]}).status_code == 422
+    assert client.post(endpoint, json={**first, "namespace": second["namespace"]}).status_code == 404
+    for text in [second["text"], first["text"] + second["text"], first["text"] + "[EMAIL_ADDRESS_1]"]:
+        response = client.post(endpoint, json={**first, "text": text})
+        assert response.status_code == 409
+        assert "detokenized_text" not in response.json()
+        assert "example.com" not in response.text
+    assert client.post(endpoint, json=second).json()["detokenized_text"] == "second@example.com"
+    assert client.post(endpoint, json=first).json()["detokenized_text"] == "first@example.com"
+    ref = {"token_map_id": a["token_map_id"]}
+    assert client.post("/api/tokens/revert", json={**ref, "token": "[EMAIL_ADDRESS_1]"}).status_code == 200
+    assert client.post("/api/exports", json={**ref, "revision": 1}).status_code == 409
+    assert client.post(endpoint, json=first).json()["detokenized_text"] == "first@example.com"
+    app.state.token_map_service.get_token_map_entry(UUID(a["token_map_id"])).expires_at = 0
+    assert client.post(endpoint, json=first).status_code == 404

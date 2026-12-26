@@ -1,5 +1,5 @@
 import axios, { AxiosInstance, AxiosError } from 'axios';
-import { DetokenizeRequest, TokenUpdate, TokenUpdateRequest, PresidioConfig, BackendSanitizeResponse } from '../types';
+import { PreparedExport, DetokenizeRequest, TokenUpdate, TokenUpdateRequest, PresidioConfig, BackendSanitizeResponse } from '../types';
 import { DetokenizeResponse, ErrorResponse, SanitizeResponse, TokenInfo } from '../types';
 
 // All ranges are half-open on the unmodified original document. Python and
@@ -21,7 +21,7 @@ function toReviewResponse(
   text: string,
   boundaries = utf16Boundaries(text)
 ): SanitizeResponse {
-  if (typeof data.token_map_id !== 'string' || !mapIdPattern.test(data.token_map_id) ||
+  if (!Number.isSafeInteger(data.revision) || data.revision < 1 || typeof data.token_map_id !== 'string' || !mapIdPattern.test(data.token_map_id) ||
       !Number.isFinite(data.processing_time_ms) || !Array.isArray(data.tokens)) {
     throw new Error('Incomplete review response.');
   }
@@ -63,6 +63,7 @@ function toReviewResponse(
     throw new Error('Inconsistent review response.');
   }
   return {
+    revision: data.revision,
     sanitized_text: data.sanitized_text,
     token_map_id: data.token_map_id,
     tokens,
@@ -150,6 +151,12 @@ class ApiService {
         if (response.status === 404 && code === 'TOKEN_MAP_NOT_FOUND') {
           throw new SessionExpired();
         }
+        if (code === 'EXPORT_TOO_LARGE') {
+          throw new RequestFailure('This export exceeds the reply limit. Review a smaller section before sharing.');
+        }
+        if (code === 'INVALID_REPLY' || code === 'EXPORT_UNAVAILABLE') {
+          throw new RequestFailure('Check the selected export and use an unmodified reply from just that export. If it is unavailable, prepare a new export and request a new reply.');
+        }
         if (code === 'INVALID_REQUEST' || response.status === 422) {
           throw new RequestFailure('The backend rejected the input. Check its format and length, then try again.');
         }
@@ -177,10 +184,35 @@ class ApiService {
     }
   }
 
-  public async detokenize(tokenMapId: string, llm_output: string): Promise<DetokenizeResponse> {
-    const requestBody: DetokenizeRequest = { token_map_id: tokenMapId, text: llm_output };
+  public async prepare(tokenMapId: string, revision: number, text: string, tokens: TokenInfo[]) {
+    const { data } = await this.api.post<PreparedExport>('/exports', { token_map_id: tokenMapId, revision });
+    if (data.revision !== revision || typeof data.namespace !== 'string' ||
+        !/^[a-f0-9]{32}$/.test(data.namespace) || !Number.isSafeInteger(data.limit) || data.limit < 1) {
+      throw new Error('Invalid export.');
+    }
+    // Verify the payload against the reviewed spans, including literal escapes.
+    const ids = new Map<string, number>();
+    function encode(value: string) {
+      if (!ids.has(value)) ids.set(value, ids.size + 1);
+      return '[RF:' + data.namespace + ':' + ids.get(value) + ']';
+    }
+    const gap = (value: string) => value.replace(/\[RF:[^[\]\r\n]*\]?|\[[^[\]\r\n]+_[0-9]+\]/gi, encode);
+    let cursor = 0;
+    const parts = [];
+    for (const token of tokens) {
+      parts.push(gap(text.slice(cursor, token.start)), encode(token.originalValue));
+      cursor = token.end;
+    }
+    parts.push(gap(text.slice(cursor)));
+    if (parts.join('') !== data.payload) throw new Error('Unexpected export content.');
+    return data;
+  }
+
+  public async detokenize(tokenMapId: string, namespace: string, llm_output: string): Promise<DetokenizeResponse> {
+    const requestBody: DetokenizeRequest = { token_map_id: tokenMapId, namespace, text: llm_output };
     const response = await this.api.post<DetokenizeResponse>('/detokenize', requestBody);
-    if (typeof response.data.detokenized_text !== 'string' || !response.data.detokenized_text) {
+    if (!Number.isSafeInteger(response.data.replacements) || response.data.replacements < 0 ||
+        typeof response.data.detokenized_text !== 'string' || !response.data.detokenized_text) {
       throw new Error('Incomplete restoration response.');
     }
     return response.data;

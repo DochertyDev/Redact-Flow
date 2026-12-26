@@ -56,8 +56,8 @@ RedactFlow
 
 1. Paste plain text or select a `.txt` file. **Sanitize** sends its text to the configured backend for English detection with Microsoft Presidio.
 2. Compare the original and proposed redactions. Mark missed details manually and check the entire result. Repeated placeholders link mentions, and context can still identify people.
-3. Copy or download only what you intend to share. The download name includes the original filename. You decide whether to send anything to an external service.
-4. Paste or load the reply and choose **Detokenize**. Run **Detokenize** again with the intended reply and verify the preview before exporting. This requires intact placeholders and the matching live map. Keep your original.
+3. Choose **Prepare export**. Inspect the outgoing preview, then use Copy or Download (`sanitized.txt`). The editable review uses internal labels that cannot restore a reply. You decide whether to send anything to an external service.
+4. Select the matching export by revision and the identifier shown in its placeholders. Paste or load the reply and choose **Detokenize**. Run **Detokenize** again with the intended reply and verify the preview before exporting. This requires intact placeholders and the matching live map. Keep your original.
 
 ### Architecture and Data Flow
 
@@ -76,7 +76,7 @@ flowchart TD
         API -->|Text, map ID, spans and values| UI
         API <-->|Create, edit or look up| Map
         UI --> Out
-        UI -->|Reply text and map ID| API
+        UI -->|Reply text, selected namespace and map ID| API
         API --> Restored
         UI -.->|Startup status| Diagnostics
         API -.->|Counts, timing and errors| Diagnostics
@@ -322,7 +322,7 @@ graph TD;
 - **Local processing depends on setup.** Obtain the software and model before working offline. Check the backend destination and listening interfaces. A hosted preview cannot establish offline operation. Use synthetic text there.
 - **Redaction is reversible and incomplete.** English detection can miss details or mark harmless text. Neither a blank findings list nor a successful export establishes anonymity.
 - **Revert exposes the value in the current review.** All occurrences of the same exact value share the first placeholder issued for it, even under different labels. Reverting removes all those marks. Re-adding that value restores its placeholder.
-- **Earlier exports remain restorable with the same live map.** Revert does not revoke a placeholder. A reply containing any placeholder issued in this session can reveal its original, including a reverted value. Check the reply and restored result carefully. The app cannot verify which export or session a reply came from. A different scan may reuse the same numbers for different values.
+- **Only the last 10 prepared exports in the current session are retained.** Preparing another export creates a fresh identifier, even for an unchanged review. Copy and download reuse one prepared export. Edits clear the outgoing preview but previously prepared exports can still restore reverted values. Mixed or foreign placeholders block restoration. Check the result because a model can move a valid placeholder into the wrong context.
 - **Maps are temporary.** The default lifetime is one hour. Manual additions and reverts can renew it. Expiry or backend restart prevents restoration with that map. There is no encrypted map backup in this workflow.
 - **Copies can outlive the session.** Logs from older builds may still contain originals. Clipboard history, downloads and provider copies can persist. Closing the app does not guarantee secure erasure. See [what to check before relying on a build](PRIVACY.md).
 

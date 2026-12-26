@@ -14,7 +14,8 @@ import { MAX_FILE_SIZE_BYTES } from '../../constants';
 // }
 
 export const DetokenizationView: React.FC = () => {
-  const { tokenMapId, detokenizedText, llmOutput, isLoading, copyText, beginRequest, setLlmOutput, setDetokenizedText, setError, failReview, currentDocument, goToNextStep } = useAppStore();
+  const [namespace, selectExport] = useState('');
+  const { exports, tokenMapId, detokenizedText, llmOutput, isLoading, copyText, beginRequest, setLlmOutput, setDetokenizedText, setError, failReview, currentDocument, goToNextStep } = useAppStore();
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [pastedText, setPastedText] = useState<string>(llmOutput);
@@ -117,13 +118,16 @@ export const DetokenizationView: React.FC = () => {
   };
 
   const handleDetokenize = async () => {
-    if (!llmOutput || !tokenMapId) return;
+    if (!llmOutput || !tokenMapId || !namespace || isLoading) return;
 
     setDetokenizedText('');
     const request = beginRequest();
     try {
-      const response = await apiService.detokenize(tokenMapId, llmOutput);
-      if (request.current()) setDetokenizedText(response.detokenized_text);
+      const response = await apiService.detokenize(tokenMapId, namespace, llmOutput);
+      if (request.current()) {
+        if (response.replacements === 0) setError('No placeholders found. Nothing was restored. Check the reply and selected export.');
+        else setDetokenizedText(response.detokenized_text);
+      }
     } catch (err: unknown) {
       if (!request.current()) return;
       if (err instanceof SessionExpired) failReview(recoveryMessage(err));
@@ -146,6 +150,21 @@ export const DetokenizationView: React.FC = () => {
 
   return (
     <div className="animate-fade-in h-full">
+      <div className="mx-6 mb-4 text-sm">
+        <label>Matching export
+          <select className="mx-2 p-2 max-w-full" disabled={isLoading} value={namespace} onChange={event => {
+            selectExport(event.target.value);
+            setLlmOutput(llmOutput);
+          }}>
+            <option value="">Choose the export you shared</option>
+            {exports.map(item => <option key={item.namespace} value={item.namespace}>
+              Revision {item.revision} · {item.namespace}
+            </option>)}
+          </select>
+        </label>
+        <p>Only the last 10 exports in this live session are kept. Reset, expiry or restart makes them unavailable.</p>
+        <p>Check the sensitive result carefully. A model can move valid placeholders into the wrong context.</p>
+      </div>
       <div className="flex flex-col md:flex-row gap-6 px-6">
       <Card className="flex-1 p-6 flex flex-col min-h-[450px]">
         
@@ -233,7 +252,7 @@ export const DetokenizationView: React.FC = () => {
         <div className="flex justify-between items-center mb-4">
           <h2 className="text-xl font-bold text-gray-800">Detokenized Document Preview</h2>
           <div className="flex items-center gap-2">
-            <Button onClick={handleDetokenize} loading={isLoading} disabled={!llmOutput || !tokenMapId || isLoading}>
+            <Button onClick={handleDetokenize} loading={isLoading} disabled={!namespace || !llmOutput || !tokenMapId || isLoading}>
               {isLoading ? (
               'Detokenizing...'
             ) : (

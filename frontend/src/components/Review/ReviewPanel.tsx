@@ -8,13 +8,13 @@ import { Card } from '../common/Card';
 import { Button } from '../common/Button';
 import { Tooltip } from '../common/Tooltip';
 import { highlightTokens } from '../../utils/textHighlighter';
-import { apiService, InvalidScan, recoveryMessage } from '../../services/api';
+import { apiService, InvalidScan, SessionExpired, recoveryMessage } from '../../services/api';
 import { TokenInfo } from '../../types';
 import { Download, ArrowRight, Maximize, BrushCleaning, Copy } from 'lucide-react';
 
 export const ReviewPanel: React.FC = () => {
   const {
-    sanitizedText,
+    sanitizedText, revision, prepared, publishExport, setError, exports,
     tokens,
     tokenMapId,
     currentDocument,
@@ -142,15 +142,30 @@ export const ReviewPanel: React.FC = () => {
 
 
 
+  const prepare = async () => {
+    if (!currentDocument || !canExport) return;
+    const request = beginRequest();
+    try {
+      const snapshot = await apiService.prepare(tokenMapId, revision, currentDocument.text, tokens);
+      if (request.current()) publishExport(snapshot);
+    } catch (error) {
+      if (!request.current()) return;
+      if (error instanceof SessionExpired) failReview(recoveryMessage(error));
+      else setError(recoveryMessage(error));
+    } finally {
+      request.finish();
+    }
+  };
+
   const handleDownloadSanitized = () => {
-    if (canExport && currentDocument) {
-      downloadTextFile(sanitizedText, `sanitized_${currentDocument.filename}`);
+    if (canExport && prepared) {
+      downloadTextFile(prepared.payload, 'sanitized.txt');
     }
   };
 
   const handleCopySanitized = () => {
-    if (canExport) {
-      void copyText(sanitizedText, () => setSuccessMessage('Sanitized text copied to clipboard!'));
+    if (canExport && prepared) {
+      void copyText(prepared.payload, () => setSuccessMessage('Sanitized text copied to clipboard!'));
     }
   };
 
@@ -296,7 +311,7 @@ export const ReviewPanel: React.FC = () => {
                             <Button
                               aria-label="Copy Sanitized Text"
                               onClick={handleCopySanitized}
-                              disabled={!canExport}
+                              disabled={!canExport || !prepared}
                               variant="secondary"
                               className="!p-3"
                             >
@@ -307,7 +322,7 @@ export const ReviewPanel: React.FC = () => {
                             <Button
                               aria-label="Download Sanitized File"
                               onClick={handleDownloadSanitized}
-                              disabled={!canExport}
+                              disabled={!canExport || !prepared}
                               variant="secondary"
                               className="!p-3"
                             >
@@ -317,13 +332,23 @@ export const ReviewPanel: React.FC = () => {
                           <Tooltip content="Proceed to Detokenization">
                             <Button
                               onClick={goToNextStep}
-                              disabled={!canExport}
+                              disabled={!canExport || !exports.length}
                               className="!p-3"
                             >
                               <ArrowRight size={20} />
                             </Button>
                           </Tooltip>
                         </div>
+                      </div>
+                      <div className="mb-3 text-sm">
+                        <Button small disabled={!canExport} onClick={prepare}>
+                          {prepared ? 'Prepare another export' : 'Prepare export'}
+                        </Button>
+                        <p className="mt-2">Preparing keeps the last 10 exports in this session. Older ones become unavailable.</p>
+                        {prepared && !isLoading ? <>
+                          <p className="my-2">Copy and download use this export · revision {revision} · {prepared.namespace.slice(0, 8)}</p>
+                          <pre aria-label="Outgoing text" className="max-h-32 overflow-auto whitespace-pre-wrap break-all bg-white p-2">{prepared.payload}</pre>
+                        </> : <p className="mt-2">Review below, then prepare the outgoing text before sharing.</p>}
                       </div>
                       <div
                         ref={sanitizedTextRef}

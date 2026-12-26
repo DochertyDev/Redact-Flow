@@ -12,6 +12,14 @@ MARKER = "syntheticcanary"
 EMAIL = MARKER + "@example.com"
 
 
+def issue(client, review):
+    ref = {"token_map_id": review["token_map_id"]}
+    result = client.post("/api/exports", json={**ref, "revision": review["revision"]})
+    assert result.status_code == 200
+    data = result.json()
+    return {**ref, "namespace": data["namespace"], "text": data["payload"]}
+
+
 @pytest.fixture(scope="module")
 def client():
     with TestClient(app) as client:
@@ -28,7 +36,7 @@ def test_private_round_trip(client, caplog):
     data = response.json()
     assert data["tokens"][0]["original_value"] == EMAIL
     ref = {"token_map_id": data["token_map_id"]}
-    restored = client.post("/api/detokenize", json={**ref, "text": data["sanitized_text"]})
+    restored = client.post("/api/detokenize", json=issue(client, data))
     assert restored.json()["detokenized_text"] == text
     manual = {**ref, "text_to_tokenize": MARKER, "entity_type": MARKER,
               "start": 0, "end": len(MARKER)}
@@ -158,7 +166,7 @@ def test_empty_mapping_is_not_an_expired_session(client):
     result = client.post("/api/sanitize", json={"text": "hello there"}).json()
     assert result["tokens"] == []
     restored = client.post("/api/detokenize", json={
-        "token_map_id": result["token_map_id"], "text": "hello again",
+        **issue(client, result), "text": "hello again",
     })
     assert restored.status_code == 200
     assert restored.json()["detokenized_text"] == "hello again"

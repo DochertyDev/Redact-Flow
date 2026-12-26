@@ -10,6 +10,13 @@ from typing import Mapping
 _CANDIDATE = re.compile(r"\[(?i:RF:)[^\[\]\r\n]*\]?|\[[^\[\]\r\n]+_[0-9]+\]")
 
 
+MAX_TEXT = 3_000_000
+
+
+class ExportTooLarge(Exception):
+    """The prepared text must fit the reply input."""
+
+
 class InvalidReply(Exception):
     """No partial result may be returned."""
 
@@ -28,13 +35,20 @@ class Export:
     _bindings: Mapping[str, str] = field(repr=False)
 
     def restore(self, reply: str) -> Restoration:
+        # Bound the output before joining repeated replacements.
+        remaining = MAX_TEXT
+
         def replace(match):
+            nonlocal remaining
             value = self._bindings.get(match.group())
-            if value is None:
+            if value is None or len(value) > remaining:
                 raise InvalidReply
+            remaining -= len(value)
             return value
 
         text, count = _CANDIDATE.subn(replace, reply)
+        if len(text) > MAX_TEXT:
+            raise InvalidReply
         return Restoration(text, count)
 
 
@@ -62,4 +76,7 @@ def prepare_export(revision: int, source: str, occurrences: list[dict]) -> Expor
         parts.extend((literal(source[cursor:start]), encode(row["original_value"])))
         cursor = end
     parts.append(literal(source[cursor:]))
-    return Export(namespace, revision, "".join(parts), MappingProxyType(bindings))
+    payload = "".join(parts)
+    if len(payload) > MAX_TEXT or len(payload.encode("utf-8")) > 5 * 1024 * 1024:
+        raise ExportTooLarge
+    return Export(namespace, revision, payload, MappingProxyType(bindings))

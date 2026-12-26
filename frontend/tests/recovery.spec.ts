@@ -1,3 +1,4 @@
+import { prepare, select } from './export';
 import { test, expect, type Page } from '@playwright/test';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
@@ -43,7 +44,7 @@ test('replacement and failed scans block both exports until successful retry', a
   }
   await sanitize.click();
   await expect(alert).toHaveCount(0);
-  await expect(button(page, 'Copy Sanitized Text')).toBeEnabled();
+  await prepare(page);
   await expect(button(page, 'Download Sanitized File')).toBeEnabled();
   await expect(next).toBeEnabled();
 });
@@ -75,14 +76,16 @@ test('editing, retrying and expiry invalidate restored output', async ({ page })
   await button(page, 'Sanitize').click();
   const response = await scan;
   const { token_map_id } = await response.json();
+  const payload = await prepare(page);
   await button(page, 'Next Step').click();
+  await select(page);
   await button(page, 'Switch to Paste Text').click();
-  await page.locator('textarea').fill('[EMAIL_ADDRESS_1]');
+  await page.locator('textarea').fill(payload);
   const restore = button(page, 'Detokenize');
   const download = button(page, 'Download Detokenized File');
   await restore.click();
   await expect(download).toBeEnabled();
-  await page.locator('textarea').fill('reply [EMAIL_ADDRESS_1]');
+  await page.locator('textarea').fill('reply ' + payload);
   await expect(download).toBeDisabled();
   await expect(button(page, 'Copy Detokenized Text')).toBeDisabled();
   await restore.click();
@@ -96,6 +99,7 @@ test('editing, retrying and expiry invalidate restored output', async ({ page })
   await expect(page.getByRole('heading', { name: 'Original Document' })).toBeVisible();
   await expect(button(page, 'Next Step')).toBeDisabled();
   await button(page, 'Sanitize').click();
+  await prepare(page);
   await expect(button(page, 'Next Step')).toBeEnabled();
 });
 
@@ -106,6 +110,7 @@ test('a pending or failed review change cannot export the previous scan', async 
   await button(page, 'Sanitize').click();
   const copy = button(page, 'Copy Sanitized Text');
   const download = button(page, 'Download Sanitized File');
+  await prepare(page);
   await expect(copy).toBeEnabled();
   let release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
@@ -134,14 +139,16 @@ test('overlapping reads cannot replace a newer reply during restoration', async 
   await upload(page, 'synthetic@example.com');
   await button(page, 'Proceed to Sanitization').click();
   await button(page, 'Sanitize').click();
+  const payload = await prepare(page);
   await button(page, 'Next Step').click();
+  await select(page);
   const input = page.locator('input[type=file]');
-  await input.evaluate(element => {
+  await input.evaluate((element, payload) => {
     const fileInput = element as HTMLInputElement;
     // Queue both change events before React disables the input.
     FileReader.prototype.readAsText = function(file: File) {
       window.addEventListener(file.name, () => {
-        Object.defineProperty(this, 'result', { value: file.name });
+        Object.defineProperty(this, 'result', { value: file.name === 'newer.txt' ? payload : file.name });
         this.dispatchEvent(new ProgressEvent('load'));
       }, { once: true });
     };
@@ -151,7 +158,7 @@ test('overlapping reads cannot replace a newer reply during restoration', async 
       fileInput.files = transfer.files;
       fileInput.dispatchEvent(new Event('change', { bubbles: true }));
     }
-  });
+  }, payload);
   await page.evaluate(() => window.dispatchEvent(new Event('newer.txt')));
   const restore = button(page, 'Detokenize');
   await expect(restore).toBeEnabled();
@@ -180,7 +187,7 @@ test('a same-map manual response missing the selection blocks sharing', async ({
   const original = await (await scan).json();
   expect(original.tokens).toEqual([]);
   await page.route('**/api/tokens/manual', route => route.fulfill({ json: original }));
-  await expect(button(page, 'Copy Sanitized Text')).toBeEnabled();
+  await prepare(page);
   await page.locator('.glass-panel.cursor-text span').first().evaluate(span => {
     window.getSelection()!.selectAllChildren(span);
     span.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
@@ -200,7 +207,7 @@ test('a revert that renumbers a retained token blocks export', async ({ page }) 
   await upload(page, 'one@example.com two@example.com');
   await button(page, 'Proceed to Sanitization').click();
   await button(page, 'Sanitize').click();
-  await expect(button(page, 'Copy Sanitized Text')).toBeEnabled();
+  await prepare(page);
   await page.route('**/api/tokens/revert', async route => {
     const response = await route.fetch();
     const data = await response.json();
@@ -222,7 +229,7 @@ test('only issued occurrences can revert and an earlier export still restores', 
   await upload(page, original);
   await button(page, 'Proceed to Sanitization').click();
   await button(page, 'Sanitize').click();
-  await expect(button(page, 'Copy Sanitized Text')).toBeEnabled();
+  await prepare(page);
   await page.locator('.glass-panel.cursor-text span').first().evaluate(span => {
     const node = span.firstChild!;
     const start = node.textContent!.indexOf('pilot');
@@ -253,12 +260,13 @@ test('only issued occurrences can revert and an earlier export still restores', 
     return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
   });
   await page.mouse.click(point.x, point.y);
-  await expect(button(page, 'Copy Sanitized Text')).toBeEnabled();
+  const payload = await prepare(page);
   await output.getByText('[ID_2]', { exact: true }).last().click();
   await expect(output).toHaveText(original);
   expect(reverts).toEqual(['[ID_2]']);
   await button(page, 'Next Step').click();
-  await upload(page, exported);
+  await select(page, 2);
+  await upload(page, payload);
   await button(page, 'Detokenize').click();
   await expect(page.getByText(original, { exact: true })).toBeVisible();
 });
@@ -271,7 +279,7 @@ test('a manual response cannot reuse a retired placeholder for a different value
   await page.getByText('[EMAIL_ADDRESS_1]', { exact: true }).first().click();
   const source = page.locator('.glass-panel.cursor-text');
   await expect(source.locator('.token-highlight')).toHaveCount(0);
-  await expect(button(page, 'Copy Sanitized Text')).toBeEnabled();
+  await prepare(page);
   await page.route('**/api/tokens/manual', async route => {
     const response = await route.fetch();
     const data = await response.json();

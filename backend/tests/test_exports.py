@@ -79,3 +79,17 @@ def test_deleted_during_issuance(service, monkeypatch):
     monkeypatch.setattr("app.services.tokenmap_service.prepare_export", delete)
     with pytest.raises(ExportUnavailable):
         service.issue_export(key, 1)
+
+
+def test_size_limits_never_issue_unreturnable_text_or_expand_without_bound(service, monkeypatch):
+    from app.services.exports import ExportTooLarge
+
+    key = document(service, "a" * 40)
+    monkeypatch.setattr("app.services.exports.MAX_TEXT", 10)
+    with pytest.raises(ExportTooLarge):
+        service.issue_export(key, 1)
+    assert service.get_token_map_entry(key).exports == ()
+    monkeypatch.setattr("app.services.exports.MAX_TEXT", 79)
+    export = service.issue_export(key, 1)
+    with pytest.raises(InvalidReply):
+        service.restore_export(key, export.namespace, export.payload * 2)

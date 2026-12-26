@@ -26,7 +26,8 @@ class EditConflict(Exception):
 class TokenMapData:
     """
     Holds token mapping data along with its creation and expiry timestamps,
-    original text, and active occurrences. Published snapshots are never edited in place.
+    original text, and active occurrences. Reviews are replaced atomically.
+    The bounded tuple of frozen exports is updated under the service lock.
     """
 
     def __init__(self, mappings: Dict[str, Dict], original_text: str, tokens_info_raw: List[Dict], ttl_seconds: int,
