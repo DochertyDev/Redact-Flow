@@ -1,13 +1,14 @@
 import { useEffect, useRef } from 'react';
 import { Copy, Download, ArrowRight } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
+import { apiService, recoveryMessage, SessionExpired } from '../../services/api';
 import { downloadTextFile } from '../../utils/fileReader';
 import { Button } from '../common/Button';
 
 export function OutgoingReview({ prepare }: { prepare: () => void }) {
   const {
     tokens, currentDocument, exposed, decisions, decide, prepared, approved, approve,
-    activeCopy, copyText, isLoading, popupState, setSuccessMessage, setError, exports, goToNextStep,
+    beginRequest, tokenMapId, retainExports, failReview, activeCopy, copyText, isLoading, popupState, setSuccessMessage, setError, exports, goToNextStep,
   } = useAppStore();
   const preview = useRef<HTMLPreElement>(null);
   const busy = isLoading || !!popupState || !!activeCopy;
@@ -18,10 +19,39 @@ export function OutgoingReview({ prepare }: { prepare: () => void }) {
     if (prepared) preview.current?.focus();
   }, [prepared]);
 
-  function download() {
+  async function handoff(action: 'copy' | 'download') {
     if (!ready) return;
-    setSuccessMessage(null);
-    setError(null);
+    const request = beginRequest();
+    function ownsPreview() {
+      const state = useAppStore.getState();
+      return request.current() && state.currentStep === 2 && state.tokenMapId === tokenMapId &&
+        state.approved === prepared && state.prepared === prepared && !state.popupState;
+    }
+
+    // Point-in-time check only. A session can still expire after the response.
+    try {
+      const retained = await apiService.retainedExports(tokenMapId);
+      if (!ownsPreview()) return;
+      retainExports(retained);
+      if (!retained.includes(prepared.namespace)) {
+        return setError('This export is no longer available. Prepare and approve a new export before sharing.');
+      }
+    } catch (error) {
+      if (!ownsPreview()) return;
+      if (error instanceof SessionExpired) return failReview(recoveryMessage(error));
+      retainExports(null);
+      return setError('Could not verify this export. Check the connection, then prepare and approve a new export.');
+    } finally {
+      // Release request ownership before copyText takes over clipboard feedback.
+      request.finish();
+    }
+
+    if (navigator.userActivation && !navigator.userActivation.isActive) {
+      return setError('The browser interaction timed out during verification. Try again.');
+    }
+    if (action === 'copy') {
+      return copyText(prepared.payload, () => setSuccessMessage('Sanitized text copied to clipboard!'));
+    }
     try {
       downloadTextFile(prepared.payload, 'sanitized.txt');
       setSuccessMessage('Download requested. Check your browser for completion.');
@@ -79,10 +109,8 @@ export function OutgoingReview({ prepare }: { prepare: () => void }) {
             I reviewed the full outgoing text and approve this export
           </label>
           <div className="flex flex-wrap gap-2">
-            <Button aria-label="Copy Sanitized Text" disabled={!ready} onClick={() => {
-              if (ready) void copyText(prepared.payload, () => setSuccessMessage('Sanitized text copied to clipboard!'));
-            }}><Copy size={17} className="mr-2" />{activeCopy ? 'Copying…' : 'Copy'}</Button>
-            <Button aria-label="Download Sanitized File" disabled={!ready} onClick={download}>
+            <Button aria-label="Copy Sanitized Text" disabled={!ready} onClick={() => void handoff('copy')}><Copy size={17} className="mr-2" />{activeCopy ? 'Copying…' : 'Copy'}</Button>
+            <Button aria-label="Download Sanitized File" disabled={!ready} onClick={() => void handoff('download')}>
               <Download size={17} className="mr-2" />Download
             </Button>
           </div>

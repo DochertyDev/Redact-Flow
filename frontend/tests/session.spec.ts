@@ -11,6 +11,7 @@ const scan = (id: string, text: string) => ({
 
 async function review(page: Page, text: string) {
   const namespace = 'c'.repeat(32);
+  await page.route('**/api/exports/retained', route => route.fulfill({ json: [namespace] }));
   await page.route('**/api/exports', route => route.fulfill({ json: {
     namespace, revision: 1, limit: 10, retained: [namespace], payload: '[RF:' + namespace + ':1]',
   } }));
@@ -160,6 +161,7 @@ for (const view of ['Sanitized', 'Detokenized']) {
       await deferCopy(page);
       await button(page, view === "Detokenized" ? "Copy sensitive text" : "Copy Sanitized Text").click();
       await expect(button(page, view === "Detokenized" ? "Download sensitive file" : "Download Sanitized File")).toBeDisabled();
+      if (view === 'Sanitized') await expect(page.getByText('Copying…')).toBeVisible();
       release();
       await expect(page.getByRole('status')).toContainText('could not confirm');
       await page.evaluate(result => window.dispatchEvent(new Event('copy-' + result)), outcome);
