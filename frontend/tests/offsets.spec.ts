@@ -100,7 +100,7 @@ test('reject no-op, missing, or foreign-map edits even when reconstruction match
   expect.soft(await rejected(apiService.manualTokenize(foreign, 'sample', 'ID', 0, 6, text, []))).toBe(true);
 });
 
-test('revert removes every intended occurrence and permits unrelated renumbering', async () => {
+test('revert removes every intended occurrence and rejects unrelated renumbering', async () => {
   const text = 'one two one';
   const first = { token: '[ID_1]', originalValue: 'one', entityType: 'ID', start: 0, end: 3, score: 1 };
   const prior = [first, { ...first, token: '[ID_2]', originalValue: 'two', start: 4, end: 7 },
@@ -108,7 +108,15 @@ test('revert removes every intended occurrence and permits unrelated renumbering
   tokens = [{ token: '[ID_1]', original_value: 'two', entity_type: 'ID', start: 4, end: 7, score: 1 }];
   sanitized = 'one [ID_1] one';
   const revert = () => apiService.revertToken(mapId, first.token, text, prior);
+  await expect(revert()).rejects.toThrow();
+  tokens[0] = { ...tokens[0], token: '[ID_2]' };
+  sanitized = 'one [ID_2] one';
   expect((await revert()).sanitized_text).toBe(sanitized);
+  tokens.push({ token: '[ID_1]', original_value: 'one', entity_type: 'ID', start: 8, end: 11, score: 1 });
+  sanitized = 'one [ID_2] [ID_1]';
+  await expect(revert()).rejects.toThrow();
+  tokens.pop();
+  tokens[0] = { ...tokens[0], token: '[ID_1]' };
   tokens.push({ token: '[ID_2]', original_value: 'one', entity_type: 'ID', start: 8, end: 11, score: 1 });
   sanitized = 'one [ID_1] [ID_2]';
   await expect(revert()).rejects.toThrow();

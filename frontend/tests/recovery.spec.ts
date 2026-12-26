@@ -194,3 +194,24 @@ test('a same-map manual response missing the selection blocks sharing', async ({
   await expect(button(page, 'Download Sanitized File')).toHaveCount(0);
   await expect(page.locator('.glass-panel.cursor-text')).toHaveText('sample');
 });
+
+test('a revert that renumbers a retained token blocks export', async ({ page }) => {
+  await page.goto('/');
+  await upload(page, 'one@example.com two@example.com');
+  await button(page, 'Proceed to Sanitization').click();
+  await button(page, 'Sanitize').click();
+  await expect(button(page, 'Copy Sanitized Text')).toBeEnabled();
+  await page.route('**/api/tokens/revert', async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    expect(data.sanitized_text).toBe('one@example.com [EMAIL_ADDRESS_2]');
+    data.tokens[0].token = '[EMAIL_ADDRESS_1]';
+    data.sanitized_text = 'one@example.com [EMAIL_ADDRESS_1]';
+    await route.fulfill({ response, json: data });
+  });
+  await page.getByText('[EMAIL_ADDRESS_1]', { exact: true }).first().click();
+  await expect(page.getByRole('alert')).toContainText('Sanitize again');
+  await expect(button(page, 'Next Step')).toBeDisabled();
+  await expect(button(page, 'Copy Sanitized Text')).toHaveCount(0);
+  await expect(button(page, 'Download Sanitized File')).toHaveCount(0);
+});

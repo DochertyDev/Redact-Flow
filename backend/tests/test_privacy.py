@@ -37,8 +37,10 @@ def test_private_round_trip(client, caplog):
     assert overlap.status_code == 400
     assert MARKER not in overlap.text
     update = {"token": MARKER, "entity_type": MARKER, "original_value": EMAIL}
-    assert client.post("/api/tokens/update", json={**ref, "updates": [update]}).status_code == 200
-    assert client.post("/api/tokens/revert", json={**ref, "token": MARKER}).status_code == 200
+    for operation, body in [("update", {"updates": [update]}), ("revert", {"token": MARKER})]:
+        rejected = client.post("/api/tokens/" + operation, json={**ref, **body})
+        assert rejected.status_code == 409
+        assert MARKER not in rejected.text
     assert "Sanitization complete" in caplog.text
     assert MARKER not in caplog.text
     assert "[EMAIL_ADDRESS_1]" not in caplog.text

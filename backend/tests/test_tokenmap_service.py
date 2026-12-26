@@ -2,7 +2,7 @@ import pytest
 import time
 from uuid import UUID
 
-from app.services.tokenmap_service import TokenMapService
+from app.services.tokenmap_service import EditConflict, TokenMapService
 from app.models.requests import TokenUpdate
 
 @pytest.fixture
@@ -54,10 +54,10 @@ def test_update_token_map(token_map_service, token_map_id):
         TokenUpdate(token="[LOCATION_1]", original_value="newValue2", entity_type="LOCATION") # Non-existent token
     ]
     
-    success = token_map_service.update_token_map(token_map_id, updates)
-    assert success
+    with pytest.raises(EditConflict):
+        token_map_service.update_token_map(token_map_id, updates)
     updated_map = token_map_service.get_token_map(token_map_id)
-    assert updated_map["[PERSON_1]"]["original_value"] == "newValue1"
+    assert updated_map["[PERSON_1]"]["original_value"] == "value1"
     assert "[LOCATION_1]" not in updated_map # Should not add new tokens
 
 def test_delete_token_map(token_map_service, token_map_id):
@@ -72,3 +72,21 @@ def test_delete_non_existent_token_map(token_map_service):
     non_existent_id = UUID('00000000-0000-0000-0000-000000000000')
     success = token_map_service.delete_token_map(non_existent_id)
     assert not success
+
+
+def test_competing_edits_cannot_publish_two_bindings(token_map_service, token_map_id):
+    # Both writers read the same snapshot and independently allocate PERSON_2.
+    service = token_map_service
+    before = service.get_token_map_entry(token_map_id)
+
+    def commit(value):
+        mappings = {**before.mappings, "[PERSON_2]": {"original_value": value, "entity_type": "PERSON"}}
+        return service.update_token_map_entry_after_manual_tokenization(
+            token_map_id, before, mappings, before.tokens_info_raw
+        )
+
+    assert commit("Hi")
+    with pytest.raises(EditConflict):
+        commit("value")
+    assert service.get_token_map(token_map_id)["[PERSON_2]"]["original_value"] == "Hi"
+    assert "[PERSON_2]" not in before.mappings
