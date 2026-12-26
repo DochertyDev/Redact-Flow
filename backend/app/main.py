@@ -4,6 +4,7 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -27,18 +28,22 @@ async def lifespan(app: FastAPI):
     logger.info("RedactFlow backend starting up...")
     app.state.start_time = time.time()
 
-    # Initialize PresidioService
-    app.state.presidio_service = PresidioService(supported_entities=settings.PRESIDIO_ENTITY_TYPES)
-    logger.info("PresidioService initialized.")
+    try:
+        # Initialize PresidioService
+        app.state.presidio_service = PresidioService(supported_entities=settings.PRESIDIO_ENTITY_TYPES)
+        logger.info("PresidioService initialized.")
 
-    # Warm up the Presidio analyzer to load models into memory
-    logger.info("Warming up NLP model...")
-    app.state.presidio_service.analyze_text("Warm-up text to initialize models.")
-    logger.info("NLP model warm-up complete.")
+        # Warm up the Presidio analyzer to load models into memory
+        logger.info("Warming up NLP model...")
+        app.state.presidio_service.analyze_text("Warm-up text to initialize models.")
+        logger.info("NLP model warm-up complete.")
 
-    # Initialize TokenMapService
-    app.state.token_map_service = TokenMapService(ttl_seconds=settings.TOKEN_MAP_TTL_SECONDS)
-    logger.info("TokenMapService initialized.")
+        # Initialize TokenMapService
+        app.state.token_map_service = TokenMapService(ttl_seconds=settings.TOKEN_MAP_TTL_SECONDS)
+        logger.info("TokenMapService initialized.")
+    except Exception:
+        # The ASGI server logs lifespan tracebacks, including chained errors.
+        raise RuntimeError("Backend service initialization failed.") from None
 
     yield
 
@@ -72,27 +77,30 @@ async def add_process_time_header(request: Request, call_next):
     Middleware to add X-Process-Time header to responses.
     """
     start_time = time.time()
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception:
+        # Starlette re-raises errors from a global 500 handler to the server,
+        # where the traceback can include the request body.
+        logging.getLogger(__name__).error("Unhandled request failure.")
+        response = JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content=ErrorResponse(
+                code="INTERNAL_SERVER_ERROR",
+                message="An unexpected error occurred.",
+            ).model_dump(),
+        )
     process_time = time.time() - start_time
     response.headers["X-Process-Time"] = str(process_time)
     return response
 
 
-@app.exception_handler(Exception)
-async def general_exception_handler(request: Request, exc: Exception):
-    """
-    Global exception handler to catch all unhandled exceptions
-    and return a structured error response.
-    """
-    logger = logging.getLogger(__name__)
-    logger.exception(f"Unhandled exception for request: {request.url}")
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    # FastAPI's default validation details include rejected input values.
     return JSONResponse(
-        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        content=ErrorResponse(
-            code="INTERNAL_SERVER_ERROR",
-            message="An unexpected error occurred.",
-            details={"error": str(exc)},
-        ).model_dump()
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content=ErrorResponse(code="INVALID_REQUEST", message="Invalid request.").model_dump(),
     )
 
 
@@ -106,6 +114,5 @@ async def not_found_exception_handler(request: Request, exc):
         content=ErrorResponse(
             code="NOT_FOUND",
             message="The requested resource was not found.",
-            details={"path": request.url.path},
         ).model_dump()
     )

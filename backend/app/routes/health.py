@@ -47,11 +47,10 @@ async def health_check(request: Request):
         }
         return JSONResponse(content=response_content, status_code=status.HTTP_200_OK)
 
-    except Exception as e:
-        logger.exception("Health check failed.")
+    except Exception:
+        logger.error("Health check failed.")
         error_response = ErrorResponse(
             code="HEALTH_CHECK_ERROR",
             message="Failed to perform health check.",
-            details={"error": str(e)},
         ).model_dump()
         return JSONResponse(content=error_response, status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)

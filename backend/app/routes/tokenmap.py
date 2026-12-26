@@ -24,22 +24,20 @@ async def update_token_mappings(request: Request, token_update_request: TokenUpd
             token_update_request.token_map_id, token_update_request.updates
         )
         if success:
-            logger.info(f"Token map {token_update_request.token_map_id} updated successfully.")
+            logger.info("Token map updated successfully.")
             return JSONResponse(content={"message": "Token map updated successfully."}, status_code=status.HTTP_200_OK)
         else:
             error_response = ErrorResponse(
                 code="TOKEN_MAP_UPDATE_FAILED",
                 message="Failed to update token map. It might not exist or be expired.",
-                details={"token_map_id": str(token_update_request.token_map_id)},
             ).model_dump()
             return JSONResponse(content=error_response, status_code=status.HTTP_404_NOT_FOUND)
 
-    except Exception as e:
-        logger.exception("Failed to update token map.")
+    except Exception:
+        logger.error("Failed to update token map.")
         error_response = ErrorResponse(
             code="TOKEN_MAP_UPDATE_ERROR",
             message="An unexpected error occurred while updating the token map.",
-            details={"error": str(e)},
         ).model_dump()
         return JSONResponse(content=error_response, status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
@@ -54,22 +52,20 @@ async def delete_token_map_endpoint(request: Request, token_map_id: str):
     try:
         success = token_map_service.delete_token_map(UUID(token_map_id))
         if success:
-            logger.info(f"Token map {token_map_id} deleted successfully.")
+            logger.info("Token map deleted successfully.")
             return JSONResponse(content={"message": "Token map deleted successfully."}, status_code=status.HTTP_200_OK)
         else:
             error_response = ErrorResponse(
                 code="TOKEN_MAP_NOT_FOUND",
                 message="Token map not found.",
-                details={"token_map_id": token_map_id},
             ).model_dump()
             return JSONResponse(content=error_response, status_code=status.HTTP_404_NOT_FOUND)
 
-    except Exception as e:
-        logger.exception("Failed to delete token map.")
+    except Exception:
+        logger.error("Failed to delete token map.")
         error_response = ErrorResponse(
             code="TOKEN_MAP_DELETE_ERROR",
             message="An unexpected error occurred while deleting the token map.",
-            details={"error": str(e)},
         ).model_dump()
         return JSONResponse(content=error_response, status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
@@ -89,7 +85,6 @@ async def manual_tokenization_endpoint(request: Request, manual_token_request: M
             error_response = ErrorResponse(
                 code="TOKEN_MAP_NOT_FOUND",
                 message="Token map not found or expired.",
-                details={"token_map_id": str(manual_token_request.token_map_id)},
             ).model_dump()
             return JSONResponse(content=error_response, status_code=status.HTTP_404_NOT_FOUND)
 
@@ -117,7 +112,7 @@ async def manual_tokenization_endpoint(request: Request, manual_token_request: M
             tokens_info_raw=tokens_info # This is List[Dict]
         )
 
-        logger.info(f"Manual token added to token map {manual_token_request.token_map_id}.")
+        logger.info("Manual token added to token map.")
         return SanitizeResponse(
             sanitized_text=sanitized_text,
             token_map_id=manual_token_request.token_map_id,
@@ -126,21 +121,19 @@ async def manual_tokenization_endpoint(request: Request, manual_token_request: M
             additional_occurrences=additional_occurrences
         )
 
-    except ValueError as e:
+    except ValueError:
         # Handle overlap validation errors with a specific error response
-        logger.warning(f"Manual tokenization validation failed: {str(e)}")
+        logger.warning("Manual tokenization validation failed")
         error_response = ErrorResponse(
             code="MANUAL_TOKEN_OVERLAP",
-            message=str(e),
-            details={"token_map_id": str(manual_token_request.token_map_id)},
+            message="Selection overlaps an existing token. Revert it first.",
         ).model_dump()
         return JSONResponse(content=error_response, status_code=status.HTTP_400_BAD_REQUEST)
-    except Exception as e:
-        logger.exception("Failed to manually add token to map.")
+    except Exception:
+        logger.error("Failed to manually add token to map.")
         error_response = ErrorResponse(
             code="MANUAL_TOKEN_ERROR",
             message="An unexpected error occurred while manually adding a token.",
-            details={"error": str(e)},
         ).model_dump()
         return JSONResponse(content=error_response, status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
@@ -161,7 +154,6 @@ async def revert_token_endpoint(request: Request, revert_token_request: RevertTo
             error_response = ErrorResponse(
                 code="TOKEN_MAP_NOT_FOUND",
                 message="Token map not found or expired.",
-                details={"token_map_id": str(revert_token_request.token_map_id)},
             ).model_dump()
             return JSONResponse(content=error_response, status_code=status.HTTP_404_NOT_FOUND)
 
@@ -191,7 +183,7 @@ async def revert_token_endpoint(request: Request, revert_token_request: RevertTo
             tokens_info_raw=tokens_info  # Updated list of dicts
         )
 
-        logger.info(f"Token {revert_token_request.token} reverted in token map {revert_token_request.token_map_id}.")
+        logger.info("Token reverted.")
         return SanitizeResponse(
             sanitized_text=sanitized_text,
             token_map_id=revert_token_request.token_map_id,
@@ -199,11 +191,10 @@ async def revert_token_endpoint(request: Request, revert_token_request: RevertTo
             processing_time_ms=0.0  # Placeholder, actual time not measured for revert op
         )
 
-    except Exception as e:
-        logger.exception("Failed to revert token.")
+    except Exception:
+        logger.error("Failed to revert token.")
         error_response = ErrorResponse(
             code="REVERT_TOKEN_ERROR",
             message="An unexpected error occurred while reverting the token.",
-            details={"error": str(e)},
         ).model_dump()
         return JSONResponse(content=error_response, status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)

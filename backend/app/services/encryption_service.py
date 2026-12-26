@@ -77,6 +77,6 @@ class EncryptionService:
         except InvalidToken:
             logger.error("Decryption failed: Invalid token or wrong passphrase.")
             raise ValueError("Invalid passphrase or corrupted data.")
-        except Exception as e:
-            logger.error(f"An unexpected error occurred during decryption: {e}")
-            raise ValueError(f"Decryption failed: {e}")
+        except Exception:
+            logger.error("An unexpected error occurred during decryption")
+            raise ValueError("Decryption failed.") from None

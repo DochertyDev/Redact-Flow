@@ -1,6 +1,5 @@
 import logging
 import time
-import traceback
 
 from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse
@@ -39,11 +38,10 @@ async def sanitize_text_endpoint(request: Request, sanitize_request: SanitizeReq
 
         # 3. Store token map for later detokenization
         token_map_id = token_map_service.create_token_map(raw_token_map, sanitize_request.text, tokens_info)
-        logger.info(f"Token map created with ID: {token_map_id}")
 
         # 4. Return the successful response
         processing_time_ms = (time.time() - start_time) * 1000
-        logger.info(f"Sanitization complete in {processing_time_ms:.2f}ms for token_map_id: {token_map_id}")
+        logger.info(f"Sanitization complete in {processing_time_ms:.2f}ms")
 
         return SanitizeResponse(
             sanitized_text=sanitized_text,
@@ -52,11 +50,10 @@ async def sanitize_text_endpoint(request: Request, sanitize_request: SanitizeReq
             processing_time_ms=processing_time_ms,
         )
 
-    except Exception as e:
-        logger.exception("Sanitization failed.")
+    except Exception:
+        logger.error("Sanitization failed.")
         error_response = ErrorResponse(
             code="SANITIZATION_ERROR",
             message="Failed to sanitize text.",
-            details={"error": str(e)},
         ).model_dump()
         return JSONResponse(content=error_response, status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
