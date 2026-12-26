@@ -157,3 +157,66 @@ test('masking part of a reverted match leaves both visible fragments unresolved'
   await expect(button(page, 'Prepare export')).toBeDisabled();
   await expect(review.getByText(/2 unresolved/)).toBeVisible();
 });
+
+for (const scenario of ['deleted', 'expired', 'evicted', 'offline', 'invalid', 'late']) {
+  test('handoff refuses ' + scenario + ' retention', async ({ page }) => {
+    test.skip(scenario === 'expired' && process.env.TOKEN_MAP_TTL_SECONDS !== '6',
+      'Run with TOKEN_MAP_TTL_SECONDS=6 to exercise real expiry.');
+    const moduleRequest = page.waitForRequest(/\/src\/store\/useAppStore\.ts(\?|$)/);
+    await scan(page, 'hello there');
+    const storePath = (await moduleRequest).url();
+    const issued = page.waitForRequest('**/api/exports');
+    await button(page, 'Prepare export').click();
+    await approval(page).check();
+    const request = await issued;
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async () => { document.body.dataset.shared = 'copy'; };
+      HTMLAnchorElement.prototype.click = () => { document.body.dataset.shared = 'download'; };
+    });
+    const pause = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const endpoint = '**/api/exports/retained';
+    if (scenario === 'expired') {
+      await page.waitForTimeout(6100);
+    } else if (scenario === 'deleted') {
+      const url = new URL('tokens/' + request.postDataJSON().token_map_id, request.url());
+      expect((await page.request.delete(url.href)).ok()).toBeTruthy();
+    } else if (scenario === 'evicted') {
+      for (let i = 0; i < 10; i++) {
+        expect((await page.request.post(request.url(), { data: request.postDataJSON() })).ok()).toBeTruthy();
+      }
+    } else if (scenario === 'late') {
+      await page.route(endpoint, async route => {
+        const response = await route.fetch();
+        pause.resolve();
+        await release.promise;
+        await route.fulfill({ response });
+      });
+    } else {
+      await page.route(endpoint, route => scenario === 'offline' ? route.abort() : route.fulfill({ json: ['invalid'] }));
+    }
+
+    const copy = button(page, 'Copy Sanitized Text');
+    const download = button(page, 'Download Sanitized File');
+    await (['expired', 'invalid', 'evicted'].includes(scenario) ? download : copy).click();
+    if (scenario === 'late') {
+      await pause.promise;
+      await expect(copy).toBeDisabled();
+      await expect(download).toBeDisabled();
+      await expect(button(page, 'Prepare another export')).toBeDisabled();
+      await page.evaluate(async path => (await import(path)).useAppStore.getState().resetState(), storePath);
+      const finished = page.waitForEvent('requestfinished', r => r.url().endsWith('/exports/retained'));
+      release.resolve();
+      await finished;
+      await expect(page.getByRole('alert')).toHaveCount(0);
+    } else {
+      await expect(page.getByRole('alert')).toContainText(
+        scenario === 'deleted' || scenario === 'expired' ? 'session expired' :
+          scenario === 'evicted' ? 'no longer available' : 'Could not verify');
+      await expect(page.getByLabel('Original text', { exact: true })).toHaveText('hello there');
+    }
+    await expect(page.getByLabel('Outgoing text', { exact: true })).toHaveCount(0);
+    expect(await page.evaluate(async path => (await import(path)).useAppStore.getState().approved, storePath)).toBeNull();
+    expect(await page.locator('body').getAttribute('data-shared')).toBeNull();
+  });
+}
