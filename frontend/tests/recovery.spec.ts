@@ -1,0 +1,196 @@
+import { test, expect, type Page } from '@playwright/test';
+
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const upload = (page: Page, text: string) => page.locator('input[type=file]').setInputFiles({
+  name: 'sample.txt', mimeType: 'text/plain', buffer: Buffer.from(text),
+});
+
+test('replacement and failed scans block both exports until successful retry', async ({ page }) => {
+  await page.goto('/');
+  await upload(page, 'synthetic@example.com');
+  await button(page, 'Proceed to Sanitization').click();
+  const sanitize = button(page, 'Sanitize');
+  const next = button(page, 'Next Step');
+  await sanitize.click();
+  await expect(page.getByText('[EMAIL_ADDRESS_1]').first()).toBeVisible();
+  await button(page, 'Previous Step').click();
+  await upload(page, 'hello there');
+  await button(page, 'Proceed to Sanitization').click();
+  const alert = page.getByRole('alert');
+  for (const failure of ['network', 'rejected', 'partial']) {
+    await page.route('**/api/sanitize', route => {
+      if (failure === 'network') return route.abort();
+      if (failure === 'partial') return route.fulfill({ json: {
+        token_map_id: '00000000-0000-4000-8000-000000000001',
+        tokens: [], sanitized_text: 'hello', processing_time_ms: 1,
+      } });
+      return route.fulfill({ status: 422, json: {
+        code: 'INVALID_REQUEST', message: 'private-marker', details: { value: 'private-marker' },
+      } });
+    }, { times: 1 });
+    await expect(next).toBeDisabled();
+    await sanitize.click();
+    await expect(alert).toContainText(/try again/i);
+    await expect(alert).not.toContainText('private-marker');
+    if (failure === 'network') await expect(alert).toContainText('backend is running');
+    if (failure === 'rejected') await expect(alert).toContainText('rejected');
+    await expect(page.locator('.glass-panel.cursor-text')).toHaveText('hello there');
+    await expect(page.getByText('Sanitized Document', { exact: true })).toHaveCount(0);
+    for (const action of ['Copy Sanitized Text', 'Download Sanitized File']) {
+      await expect(button(page, action)).toHaveCount(0);
+    }
+    await expect(next).toBeDisabled();
+  }
+  await sanitize.click();
+  await expect(alert).toHaveCount(0);
+  await expect(button(page, 'Copy Sanitized Text')).toBeEnabled();
+  await expect(button(page, 'Download Sanitized File')).toBeEnabled();
+  await expect(next).toBeEnabled();
+});
+
+test('file and paste limits count Unicode points and block both ways forward', async ({ page }) => {
+  await page.goto('/');
+  const limit = 'x'.repeat(999999) + '🙂';
+  const proceed = button(page, 'Proceed to Sanitization');
+  await upload(page, limit);
+  await expect(proceed).toBeEnabled();
+  await upload(page, limit + 'x');
+  await expect(page.getByRole('alert')).toContainText('1,000,000');
+  await expect(proceed).toBeDisabled();
+  await expect(button(page, 'Next Step')).toBeDisabled();
+  await button(page, 'Switch to Paste Text').click();
+  await page.locator('textarea').fill(limit + 'x');
+  await expect(page.getByRole('alert')).toContainText('1,000,000');
+  await expect(proceed).toBeDisabled();
+  await expect(button(page, 'Next Step')).toBeDisabled();
+  await page.locator('textarea').fill(limit);
+  await expect(proceed).toBeEnabled();
+});
+
+test('editing, retrying and expiry invalidate restored output', async ({ page }) => {
+  await page.goto('/');
+  await upload(page, 'synthetic@example.com');
+  await button(page, 'Proceed to Sanitization').click();
+  const scan = page.waitForResponse('**/api/sanitize');
+  await button(page, 'Sanitize').click();
+  const response = await scan;
+  const { token_map_id } = await response.json();
+  await button(page, 'Next Step').click();
+  await button(page, 'Switch to Paste Text').click();
+  await page.locator('textarea').fill('[EMAIL_ADDRESS_1]');
+  const restore = button(page, 'Detokenize');
+  const download = button(page, 'Download Detokenized File');
+  await restore.click();
+  await expect(download).toBeEnabled();
+  await page.locator('textarea').fill('reply [EMAIL_ADDRESS_1]');
+  await expect(download).toBeDisabled();
+  await expect(button(page, 'Copy Detokenized Text')).toBeDisabled();
+  await restore.click();
+  await expect(download).toBeEnabled();
+  // Delete this synthetic map to exercise the actual missing/expired response.
+  const removed = await page.request.delete(new URL('tokens/' + token_map_id, response.url()).href);
+  expect(removed.ok()).toBeTruthy();
+  await restore.click();
+  await expect(page.getByRole('alert')).toContainText(/expired/i);
+  await expect(page.getByText('reply synthetic@example.com', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Original Document' })).toBeVisible();
+  await expect(button(page, 'Next Step')).toBeDisabled();
+  await button(page, 'Sanitize').click();
+  await expect(button(page, 'Next Step')).toBeEnabled();
+});
+
+test('a pending or failed review change cannot export the previous scan', async ({ page }) => {
+  await page.goto('/');
+  await upload(page, 'synthetic@example.com');
+  await button(page, 'Proceed to Sanitization').click();
+  await button(page, 'Sanitize').click();
+  const copy = button(page, 'Copy Sanitized Text');
+  const download = button(page, 'Download Sanitized File');
+  await expect(copy).toBeEnabled();
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/tokens/revert', async route => {
+    await pending;
+    await route.abort();
+  });
+  await page.getByText('[EMAIL_ADDRESS_1]', { exact: true }).first().click();
+  await expect(copy).toBeDisabled();
+  await expect(page.getByText('[EMAIL_ADDRESS_1]', { exact: true })).not.toBeVisible();
+  await expect(download).toBeDisabled();
+  await expect(button(page, 'Previous Step')).toBeDisabled();
+  if (process.env.PENDING_SCREENSHOT) {
+    await page.screenshot({ path: process.env.PENDING_SCREENSHOT });
+  }
+  await expect(button(page, 'Next Step')).toBeDisabled();
+  release();
+  await expect(page.getByRole('alert')).toContainText('Sanitize again');
+  await expect(copy).toHaveCount(0);
+  await expect(download).toHaveCount(0);
+  await expect(button(page, 'Sanitize')).toBeEnabled();
+});
+
+test('overlapping reads cannot replace a newer reply during restoration', async ({ page }) => {
+  await page.goto('/');
+  await upload(page, 'synthetic@example.com');
+  await button(page, 'Proceed to Sanitization').click();
+  await button(page, 'Sanitize').click();
+  await button(page, 'Next Step').click();
+  const input = page.locator('input[type=file]');
+  await input.evaluate(element => {
+    const fileInput = element as HTMLInputElement;
+    // Queue both change events before React disables the input.
+    FileReader.prototype.readAsText = function(file: File) {
+      window.addEventListener(file.name, () => {
+        Object.defineProperty(this, 'result', { value: file.name });
+        this.dispatchEvent(new ProgressEvent('load'));
+      }, { once: true });
+    };
+    for (const name of ['older.txt', 'newer.txt']) {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([name], name, { type: 'text/plain' }));
+      fileInput.files = transfer.files;
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event('newer.txt')));
+  const restore = button(page, 'Detokenize');
+  await expect(restore).toBeEnabled();
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/detokenize', async route => {
+    await wait;
+    await route.continue();
+  });
+  const request = page.waitForRequest('**/api/detokenize');
+  await restore.click();
+  await request;
+  await page.evaluate(() => window.dispatchEvent(new Event('older.txt')));
+  await expect.soft(button(page, 'Detokenizing...')).toBeDisabled();
+  release();
+  await expect(button(page, 'Download Detokenized File')).toBeEnabled();
+  await expect(page.getByText('older.txt', { exact: true })).toHaveCount(0);
+});
+
+test('a same-map manual response missing the selection blocks sharing', async ({ page }) => {
+  await page.goto('/');
+  await upload(page, 'sample');
+  await button(page, 'Proceed to Sanitization').click();
+  const scan = page.waitForResponse('**/api/sanitize');
+  await button(page, 'Sanitize').click();
+  const original = await (await scan).json();
+  expect(original.tokens).toEqual([]);
+  await page.route('**/api/tokens/manual', route => route.fulfill({ json: original }));
+  await expect(button(page, 'Copy Sanitized Text')).toBeEnabled();
+  await page.locator('.glass-panel.cursor-text span').first().evaluate(span => {
+    window.getSelection()!.selectAllChildren(span);
+    span.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  const input = page.getByPlaceholder(/Entity Type/);
+  await input.fill('ID');
+  await input.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('Sanitize again');
+  await expect(button(page, 'Next Step')).toBeDisabled();
+  await expect(button(page, 'Copy Sanitized Text')).toHaveCount(0);
+  await expect(button(page, 'Download Sanitized File')).toHaveCount(0);
+  await expect(page.locator('.glass-panel.cursor-text')).toHaveText('sample');
+});

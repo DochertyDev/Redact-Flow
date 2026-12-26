@@ -1,19 +1,12 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { CheckCircle, ArrowLeft, ArrowRight } from 'lucide-react';
-import { useAppStore } from '../../store/useAppStore';
+import { canAdvance, useAppStore } from '../../store/useAppStore';
 import { Button } from '../common/Button';
 import { Tooltip } from '../common/Tooltip';
 
 export const StepNavigator: React.FC = () => {
-  const { currentStep, goToNextStep, goToPreviousStep, isForwardNavigationDisabled, setForwardNavigationDisabled } = useAppStore();
-
-  useEffect(() => {
-    if (currentStep === 3) {
-      setForwardNavigationDisabled(true);
-    } else {
-      setForwardNavigationDisabled(false);
-    }
-  }, [currentStep, setForwardNavigationDisabled]);
+  const state = useAppStore();
+  const { currentStep, goToNextStep, goToPreviousStep, isLoading, revertingToken } = state;
 
   const steps = [
     { id: 1, name: 'Upload' },
@@ -25,7 +18,7 @@ export const StepNavigator: React.FC = () => {
         <nav className="w-full glass-card rounded-none p-4 mt-16 border-b border-white border-opacity-20 flex items-center">
           <div className="flex items-center justify-center gap-x-4 w-full"> {/* Added wrapper div with flex, items-center, justify-center, and gap-x-4 */}
             <Tooltip content="Previous Step">
-              <Button onClick={goToPreviousStep} disabled={currentStep <= 1} small variant="secondary" className="!p-2">
+              <Button aria-label="Previous Step" onClick={goToPreviousStep} disabled={currentStep <= 1 || isLoading || !!revertingToken} small variant="secondary" className="!p-2">
                 <ArrowLeft size={20} />
               </Button>
             </Tooltip>
@@ -56,7 +49,7 @@ export const StepNavigator: React.FC = () => {
             </ol>
     
             <Tooltip content="Next Step">
-              <Button aria-label="Next Step" onClick={goToNextStep} disabled={currentStep >= 3 || isForwardNavigationDisabled} small variant="secondary" className="!p-2">
+              <Button aria-label="Next Step" onClick={goToNextStep} disabled={currentStep >= 3 || !canAdvance(state)} small variant="secondary" className="!p-2">
                 <ArrowRight size={20} />
               </Button>
             </Tooltip>

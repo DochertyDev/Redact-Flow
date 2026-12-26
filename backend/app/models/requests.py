@@ -9,7 +9,7 @@ class SanitizeRequest(BaseModel):
     Request model for sanitizing text.
     """
 
-    text: str = Field(..., min_length=1, description="The text to be sanitized.")
+    text: str = Field(..., min_length=1, max_length=1_000_000, description="The text to be sanitized.")
     presidio_config: Optional[dict] = Field(
         None, description="Optional custom Presidio configuration for entity detection."
     )

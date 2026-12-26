@@ -1,6 +1,6 @@
 import axios, { AxiosInstance, AxiosError } from 'axios';
 import { DetokenizeRequest, TokenUpdate, TokenUpdateRequest, PresidioConfig, BackendSanitizeResponse } from '../types';
-import { DetokenizeResponse, SanitizeResponse } from '../types';
+import { DetokenizeResponse, ErrorResponse, SanitizeResponse, TokenInfo } from '../types';
 
 // All ranges are half-open on the unmodified original document. Python and
 // the wire count Unicode code points. DOM ranges and JS slices count UTF-16 units.
@@ -19,14 +19,26 @@ function toReviewResponse(
   text: string,
   boundaries = utf16Boundaries(text)
 ): SanitizeResponse {
+  if (typeof data.token_map_id !== 'string' || !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(data.token_map_id) ||
+      !Number.isFinite(data.processing_time_ms) || !Array.isArray(data.tokens)) {
+    throw new Error('Incomplete review response.');
+  }
+
+  // Verify every replacement and the untouched suffix, including zero findings.
+  let cursor = 0;
+  const parts: string[] = [];
   const tokens = data.tokens.map(token => {
     const start = boundaries[token.start];
     const end = boundaries[token.end];
     if (!Number.isInteger(token.start) || !Number.isInteger(token.end) ||
-        start === undefined || end === undefined || start >= end ||
-        text.slice(start, end) !== token.original_value) {
+        start === undefined || end === undefined || start >= end || start < cursor ||
+        typeof token.token !== 'string' || !/^\[.+_\d+\]$/.test(token.token) ||
+        typeof token.entity_type !== 'string' || !Number.isFinite(token.score) ||
+        token.token === token.original_value || text.slice(start, end) !== token.original_value) {
       throw new Error('Invalid token range in response.');
     }
+    parts.push(text.slice(cursor, start), token.token);
+    cursor = end;
     return {
       token: token.token,
       originalValue: token.original_value,
@@ -36,12 +48,65 @@ function toReviewResponse(
       score: token.score,
     };
   });
+  parts.push(text.slice(cursor));
+  if (parts.join('') !== data.sanitized_text) {
+    throw new Error('Inconsistent review response.');
+  }
   return {
     sanitized_text: data.sanitized_text,
     token_map_id: data.token_map_id,
     tokens,
     processing_time_ms: data.processing_time_ms,
   };
+}
+
+// Placeholder numbers can change after an edit. Compare original spans instead.
+function validateEdit(
+  result: SanitizeResponse,
+  mapId: string,
+  previous: TokenInfo[],
+  edit: { remove: string } | { start: number; end: number; value: string; type: string }
+) {
+  const invalid = new Error('Unexpected review changes.');
+  if (result.token_map_id !== mapId) throw invalid;
+  const remaining = new Map(previous.map(token => [token.start, token]));
+  if ('remove' in edit) {
+    for (const token of previous) {
+      if (token.token === edit.remove) remaining.delete(token.start);
+    }
+    if (remaining.size === previous.length) throw invalid;
+  } else if (remaining.has(edit.start)) {
+    throw invalid;
+  }
+
+  let selected = false;
+  for (const token of result.tokens) {
+    const prior = remaining.get(token.start);
+    if (prior) {
+      if (token.end !== prior.end || token.entityType !== prior.entityType ||
+          token.originalValue !== prior.originalValue) throw invalid;
+      remaining.delete(token.start);
+    } else {
+      // Manual edits may also mask other exact occurrences of the selection.
+      if ('remove' in edit || token.originalValue !== edit.value || token.entityType !== edit.type) {
+        throw invalid;
+      }
+      if (token.start === edit.start && token.end === edit.end) selected = true;
+    }
+  }
+  if (remaining.size || (!('remove' in edit) && !selected)) throw invalid;
+  return result;
+}
+
+export class SessionExpired extends Error {}
+class RequestFailure extends Error {}
+
+export function recoveryMessage(error: unknown) {
+  if (error instanceof SessionExpired) {
+    return 'The session expired or is unavailable. Sanitize the original again and review all redactions. The old reply cannot be restored with a new map.';
+  }
+  if (error instanceof RequestFailure) return error.message;
+  return 'Processing failed. Check the input and try again.';
 }
 
 class ApiService {
@@ -57,17 +122,23 @@ class ApiService {
     });
     this.api.interceptors.response.use(
       (response) => response,
-      (error: AxiosError) => {
-        if (error.response) {
-          // Never propagate response bodies or Axios errors containing request data.
-          return Promise.reject(new Error('An API error occurred.'));
-        } else if (error.request) {
-          // The request was made but no response was received
-          return Promise.reject(new Error('Network Error: Please check your internet connection.'));
-        } else {
-          // Something happened in setting up the request that triggered an Error
-          return Promise.reject(new Error('Request Error: Could not send request.'));
+      (error: AxiosError<ErrorResponse>) => {
+        // Only use the server envelope to select local, fixed recovery text.
+        const response = error.response;
+        if (!response) {
+          throw new RequestFailure('Check that the backend is running and try again.');
         }
+        const { code, message } = response.data ?? {};
+        if (response.status === 404 && code === 'TOKEN_MAP_NOT_FOUND') {
+          throw new SessionExpired();
+        }
+        if (code === 'INVALID_REQUEST' || response.status === 422) {
+          throw new RequestFailure('The backend rejected the input. Check its format and length, then try again.');
+        }
+        if (code === 'SANITIZATION_ERROR' && message === 'Failed to sanitize text.') {
+          throw new RequestFailure('Analysis failed. Your original is still here. Try again before sharing.');
+        }
+        throw new RequestFailure('The backend could not complete the request. Try again.');
       }
     );
   }
@@ -84,6 +155,9 @@ class ApiService {
   public async detokenize(tokenMapId: string, llm_output: string): Promise<DetokenizeResponse> {
     const requestBody: DetokenizeRequest = { token_map_id: tokenMapId, text: llm_output };
     const response = await this.api.post<DetokenizeResponse>('/detokenize', requestBody);
+    if (typeof response.data.detokenized_text !== 'string' || !response.data.detokenized_text) {
+      throw new Error('Incomplete restoration response.');
+    }
     return response.data;
   }
 
@@ -107,7 +181,8 @@ class ApiService {
     entityType: string,
     start: number,
     end: number,
-    originalText: string
+    originalText: string,
+    previous: TokenInfo[]
   ): Promise<SanitizeResponse> {
     const boundaries = utf16Boundaries(originalText);
     // A UTF-16 index inside a surrogate pair has no code point boundary.
@@ -123,15 +198,17 @@ class ApiService {
       start: pointStart,
       end: pointEnd,
     });
-    return toReviewResponse(response.data, originalText, boundaries);
+    return validateEdit(toReviewResponse(response.data, originalText, boundaries), tokenMapId, previous, {
+      start, end, value: textToTokenize, type: entityType,
+    });
   }
 
-  public async revertToken(tokenMapId: string, token: string, originalText: string): Promise<SanitizeResponse> {
+  public async revertToken(tokenMapId: string, token: string, originalText: string, previous: TokenInfo[]): Promise<SanitizeResponse> {
     const response = await this.api.post<BackendSanitizeResponse>('/tokens/revert', {
       token_map_id: tokenMapId,
       token: token,
     });
-    return toReviewResponse(response.data, originalText);
+    return validateEdit(toReviewResponse(response.data, originalText), tokenMapId, previous, { remove: token });
   }
 }
 
