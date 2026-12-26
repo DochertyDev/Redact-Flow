@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 
 from app.models.requests import DetokenizeRequest
 from app.models.responses import DetokenizeResponse, ErrorResponse
+from app.services.presidio_service import PLACEHOLDER
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -30,14 +31,12 @@ async def detokenize_text_endpoint(request: Request, detokenize_request: Detoken
             ).model_dump()
             return JSONResponse(content=error_response, status_code=status.HTTP_404_NOT_FOUND)
 
-        detokenized_text = detokenize_request.text
-        # Replace tokens with original values. Iterate through the token_map to ensure all tokens are replaced.
-        # It's important to replace longer tokens first to avoid partial replacements.
-        sorted_tokens = sorted(token_map.keys(), key=len, reverse=True)
+        # Scan only the reply. Never interpret a restored original as another token.
+        def restore(match):
+            binding = token_map.get(match.group())
+            return binding["original_value"] if binding else match.group()
 
-        for token in sorted_tokens:
-            original_value = token_map[token]["original_value"]
-            detokenized_text = detokenized_text.replace(token, original_value)
+        detokenized_text = PLACEHOLDER.sub(restore, detokenize_request.text)
 
         processing_time_ms = (time.time() - start_time) * 1000
         logger.info(f"Detokenization complete in {processing_time_ms:.2f}ms")

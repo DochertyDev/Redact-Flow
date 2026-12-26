@@ -92,7 +92,14 @@ def test_update_token_map(client):
     sanitize_data = sanitize_response.json()
     token_map_id = sanitize_data["token_map_id"]
 
-    # Update the token
+    confirmation = client.post("/api/tokens/update", json={
+        "token_map_id": token_map_id,
+        "updates": [{"token": "[PERSON_1]", "original_value": "John Doe", "entity_type": "PERSON"}],
+    })
+    assert confirmation.status_code == 200
+    assert confirmation.json() == {"message": "Token mappings confirmed."}
+
+    # A change to that same binding must fail.
     update_response = client.post(
         "/api/tokens/update",
         json={
@@ -102,10 +109,11 @@ def test_update_token_map(client):
             ]
         }
     )
-    assert update_response.status_code == 200
-    assert update_response.json()["message"] == "Token map updated successfully."
+    assert update_response.status_code == 409
+    assert update_response.json()["code"] == "TOKEN_EDIT_CONFLICT"
+    assert "Jane Smith" not in update_response.text
 
-    # Detokenize to verify the update
+    # The legacy correction path cannot rebind a previously exported token.
     sanitized_text = sanitize_data["sanitized_text"]
     detokenize_response = client.post(
         "/api/detokenize",
@@ -116,7 +124,7 @@ def test_update_token_map(client):
     )
     assert detokenize_response.status_code == 200
     detokenize_data = detokenize_response.json()
-    assert detokenize_data["detokenized_text"] == "My name is Jane Smith."
+    assert detokenize_data["detokenized_text"] == text
 
 def test_delete_token_map(client):
     # First, sanitize a text to get a token_map_id
@@ -307,3 +315,68 @@ def test_invalid_detector_range_fails_before_union(client, monkeypatch, start, e
     assert response.status_code == 500
     assert response.json()["code"] == "SANITIZATION_ERROR"
     assert "🙂abc" not in response.text
+
+
+def test_issued_tokens_survive_review_history(client, monkeypatch):
+    text = "🙂 éve red red blue [ID_2] green"
+    # Only the second 'red' was detected. Add the earlier one under another type.
+    start = text.rindex("red")
+    monkeypatch.setattr(app.state.presidio_service.analyzer, "analyze", lambda **_: [
+        RecognizerResult("ID", start, start + 3, 0.9),
+        RecognizerResult("OTHER", start + 1, start + 2, 0.8),
+    ])
+    scan = client.post("/api/sanitize", json={"text": text}).json()
+    ref = {"token_map_id": scan["token_map_id"]}
+    exports = []
+
+    def check(review, expected):
+        assert review["token_map_id"] == ref["token_map_id"]
+        assert review["sanitized_text"] == expected
+        exports.append(expected)
+        for version in exports:
+            restored = client.post("/api/detokenize", json={**ref, "text": version})
+            assert restored.status_code == 200
+            assert restored.json()["detokenized_text"] == text
+
+    def add(value, label="ID"):
+        offset = text.index(value)
+        response = client.post("/api/tokens/manual", json={
+            **ref, "text_to_tokenize": value, "entity_type": label,
+            "start": offset, "end": offset + len(value),
+        })
+        assert response.status_code == 200
+        return response.json()
+
+    def revert(token):
+        response = client.post("/api/tokens/revert", json={**ref, "token": token})
+        assert response.status_code == 200
+        return response.json()
+
+    check(scan, "🙂 éve red [ID_1] blue [ID_2] green")
+    repeated = add("red", "OTHER")
+    assert [t["entity_type"] for t in repeated["tokens"]] == ["OTHER", "ID"]
+    check(repeated, "🙂 éve [ID_1] [ID_1] blue [ID_2] green")
+    check(add("🙂 éve"), "[ID_3] [ID_1] [ID_1] blue [ID_2] green")
+    check(revert("[ID_1]"), "[ID_3] red red blue [ID_2] green")
+    check(revert("[ID_3]"), text)
+    assert client.post("/api/tokens/revert", json={**ref, "token": "[ID_1]"}).status_code == 409
+    check(add("blue"), "🙂 éve red red [ID_4] [ID_2] green")
+    check(add("éve"), "🙂 [ID_5] red red [ID_4] [ID_2] green")
+    check(add("red", "NEW"), "🙂 [ID_5] [ID_1] [ID_1] [ID_4] [ID_2] green")
+    check(add("[ID_2] green"), "🙂 [ID_5] [ID_1] [ID_1] [ID_4] [ID_6]")
+    assert client.delete("/api/tokens/" + ref["token_map_id"]).status_code == 200
+    assert client.post("/api/detokenize", json={**ref, "text": exports[0]}).status_code == 404
+
+
+def test_retirement_limit_leaves_live_review_intact(client, monkeypatch):
+    scan = client.post("/api/sanitize", json={"text": "pilot@example.com"}).json()
+    ref = {"token_map_id": scan["token_map_id"]}
+    service = app.state.token_map_service
+    snapshot = service.get_token_map_entry(UUID(ref["token_map_id"]))
+    monkeypatch.setattr("app.services.tokenmap_service.MAX_RETIRED_CHARS", 1)
+    response = client.post("/api/tokens/revert", json={**ref, "token": scan["tokens"][0]["token"]})
+    assert response.status_code == 409
+    assert "pilot" not in response.text
+    assert service.get_token_map_entry(UUID(ref["token_map_id"])) is snapshot
+    restored = client.post("/api/detokenize", json={**ref, "text": scan["sanitized_text"]})
+    assert restored.json()["detokenized_text"] == "pilot@example.com"

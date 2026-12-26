@@ -1,7 +1,7 @@
 import logging
 import time
-from threading import Timer
-from typing import Dict, List, Optional, Tuple
+from threading import Lock, Timer
+from typing import Dict, List, Optional
 from uuid import UUID, uuid4
 
 from app.models.requests import TokenUpdate
@@ -9,10 +9,18 @@ from app.models.requests import TokenUpdate
 logger = logging.getLogger(__name__)
 
 
+# Retired values can overlap across edits. Bound their total even with TTL renewal.
+MAX_RETIRED_CHARS = 2_000_000
+
+
+class EditConflict(Exception):
+    """The requested edit is incompatible with the current session."""
+
+
 class TokenMapData:
     """
     Holds token mapping data along with its creation and expiry timestamps,
-    original text, and raw recognizer results.
+    original text, and active occurrences. Published snapshots are never edited in place.
     """
 
     def __init__(self, mappings: Dict[str, Dict], original_text: str, tokens_info_raw: List[Dict], ttl_seconds: int):
@@ -23,7 +31,7 @@ class TokenMapData:
         self.expires_at = self.created_at + ttl_seconds
 
     def is_expired(self) -> bool:
-        return time.time() > self.expires_at
+        return time.time() >= self.expires_at
 
 
 class TokenMapService:
@@ -32,6 +40,7 @@ class TokenMapService:
     """
 
     def __init__(self, ttl_seconds: int = 3600, cleanup_interval_seconds: int = 300):
+        self._lock = Lock()
         self.token_maps: Dict[UUID, TokenMapData] = {}
         self.ttl_seconds = ttl_seconds
         self.cleanup_interval_seconds = cleanup_interval_seconds
@@ -51,9 +60,10 @@ class TokenMapService:
         """
         Removes expired token maps from storage.
         """
-        expired_ids = [uid for uid, data in self.token_maps.items() if data.is_expired()]
-        for uid in expired_ids:
-            del self.token_maps[uid]
+        with self._lock:
+            expired_ids = [uid for uid, data in self.token_maps.items() if data.is_expired()]
+            for uid in expired_ids:
+                del self.token_maps[uid]
         
         # Reschedule the cleanup task
         self._start_cleanup_task()
@@ -70,108 +80,60 @@ class TokenMapService:
             UUID: The unique ID of the created token map.
         """
         token_map_id = uuid4()
-        self.token_maps[token_map_id] = TokenMapData(mappings, original_text, tokens_info_raw, self.ttl_seconds)
+        with self._lock:
+            self.token_maps[token_map_id] = TokenMapData(mappings, original_text, tokens_info_raw, self.ttl_seconds)
         logger.info(f"Created token map with {len(mappings)} entries.")
         return token_map_id
 
     def get_token_map(self, token_map_id: UUID) -> Optional[Dict[str, Dict]]:
-        """
-        Retrieves a token map by its ID.
-
-        Args:
-            token_map_id (UUID): The ID of the token map to retrieve.
-
-        Returns:
-            Optional[Dict[str, Dict]]: The token map if found and not expired, otherwise None.
-        """
-        token_map_data = self.token_maps.get(token_map_id)
-        if token_map_data:
-            if token_map_data.is_expired():
-                self.delete_token_map(token_map_id)  # Clean up expired map immediately
-                logger.warning("Attempted to retrieve expired token map")
-                return None
-            return token_map_data.mappings
-        logger.warning("Token map not found.")
-        return None
+        entry = self.get_token_map_entry(token_map_id)
+        return entry.mappings if entry else None
 
     def update_token_map(self, token_map_id: UUID, updates: List[TokenUpdate]) -> bool:
-        """
-        Updates an existing token map with new values for specific tokens.
-
-        Args:
-            token_map_id (UUID): The ID of the token map to update.
-            updates (List[TokenUpdate]): A list of TokenUpdate objects containing the new values.
-
-        Returns:
-            bool: True if the update was successful, False otherwise.
-        """
-        token_map_data = self.token_maps.get(token_map_id)
-        if not token_map_data or token_map_data.is_expired():
-            logger.warning("Cannot update: Token map not found or expired.")
+        """Legacy corrections may only confirm existing bindings, never change them."""
+        entry = self.get_token_map_entry(token_map_id)
+        if entry is None:
             return False
-
         for update in updates:
-            if update.token in token_map_data.mappings:
-                token_map_data.mappings[update.token]["original_value"] = update.original_value
-                token_map_data.mappings[update.token]["entity_type"] = update.entity_type
-                logger.debug("Updated token.")
-            else:
-                logger.warning("Token not found during update.")
-        logger.info(f"Token map updated with {len(updates)} changes.")
+            binding = entry.mappings.get(update.token)
+            if (not binding or binding["original_value"] != update.original_value
+                    or binding["entity_type"] != update.entity_type):
+                raise EditConflict
         return True
 
     def delete_token_map(self, token_map_id: UUID) -> bool:
-        """
-        Deletes a token map by its ID.
-
-        Args:
-            token_map_id (UUID): The ID of the token map to delete.
-
-        Returns:
-            bool: True if the token map was deleted, False if not found.
-        """
-        if token_map_id in self.token_maps:
-            del self.token_maps[token_map_id]
-            logger.info("Deleted token map.")
-            return True
-        logger.warning("Attempted to delete non-existent token map")
-        return False
+        with self._lock:
+            return self.token_maps.pop(token_map_id, None) is not None
 
     def get_token_map_entry(self, token_map_id: UUID) -> Optional[TokenMapData]:
-        """
-        Retrieves a TokenMapData entry by its ID.
-        """
-        token_map_data = self.token_maps.get(token_map_id)
-        if token_map_data:
-            if token_map_data.is_expired():
-                self.delete_token_map(token_map_id)
-                logger.warning("Attempted to retrieve expired token map entry")
+        with self._lock:
+            entry = self.token_maps.get(token_map_id)
+            if entry and entry.is_expired():
+                del self.token_maps[token_map_id]
                 return None
-            return token_map_data
-        logger.warning("Token map entry not found.")
-        return None
+            return entry
 
     def update_token_map_entry_after_manual_tokenization(
-        self,
-        token_map_id: UUID,
-        sanitized_text: str,
-        token_mapping: Dict[str, Dict],
-        tokens_info: List[Dict],
-        tokens_info_raw: List # Updated raw RecognizerResults
+        self, token_map_id: UUID, expected: TokenMapData,
+        token_mapping: Dict[str, Dict], tokens_info: List[Dict],
     ) -> bool:
-        """
-        Updates an existing token map entry after manual tokenization has occurred.
-        This updates the mappings, raw results, and extends the expiry.
-        """
-        token_map_data = self.token_maps.get(token_map_id)
-        if not token_map_data or token_map_data.is_expired():
-            logger.warning("Cannot update after manual tokenization: Token map not found or expired.")
-            return False
-
-        token_map_data.mappings = token_mapping
-        token_map_data.tokens_info_raw = tokens_info_raw
-        # Extend expiry time as the map has been actively used/modified
-        token_map_data.created_at = time.time()
-        token_map_data.expires_at = token_map_data.created_at + self.ttl_seconds
-        logger.info("Token map updated after manual tokenization.")
-        return True
+        """Publish history and active spans together, renewing only a live snapshot."""
+        if any(token_mapping.get(key) != value for key, value in expected.mappings.items()):
+            raise EditConflict
+        active = {row["token"] for row in tokens_info}
+        retired_chars = sum(
+            len(token) + len(details["original_value"])
+            for token, details in token_mapping.items() if token not in active
+        )
+        if retired_chars > MAX_RETIRED_CHARS:
+            raise EditConflict
+        with self._lock:
+            current = self.token_maps.get(token_map_id)
+            if current is None or current.is_expired():
+                return False
+            if current is not expected:
+                raise EditConflict
+            self.token_maps[token_map_id] = TokenMapData(
+                token_mapping, expected.original_text, tokens_info, self.ttl_seconds
+            )
+            return True

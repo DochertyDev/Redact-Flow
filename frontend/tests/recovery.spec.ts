@@ -194,3 +194,102 @@ test('a same-map manual response missing the selection blocks sharing', async ({
   await expect(button(page, 'Download Sanitized File')).toHaveCount(0);
   await expect(page.locator('.glass-panel.cursor-text')).toHaveText('sample');
 });
+
+test('a revert that renumbers a retained token blocks export', async ({ page }) => {
+  await page.goto('/');
+  await upload(page, 'one@example.com two@example.com');
+  await button(page, 'Proceed to Sanitization').click();
+  await button(page, 'Sanitize').click();
+  await expect(button(page, 'Copy Sanitized Text')).toBeEnabled();
+  await page.route('**/api/tokens/revert', async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    expect(data.sanitized_text).toBe('one@example.com [EMAIL_ADDRESS_2]');
+    data.tokens[0].token = '[EMAIL_ADDRESS_1]';
+    data.sanitized_text = 'one@example.com [EMAIL_ADDRESS_1]';
+    await route.fulfill({ response, json: data });
+  });
+  await page.getByText('[EMAIL_ADDRESS_1]', { exact: true }).first().click();
+  await expect(page.getByRole('alert')).toContainText('Sanitize again');
+  await expect(button(page, 'Next Step')).toBeDisabled();
+  await expect(button(page, 'Copy Sanitized Text')).toHaveCount(0);
+  await expect(button(page, 'Download Sanitized File')).toHaveCount(0);
+});
+
+test('only issued occurrences can revert and an earlier export still restores', async ({ page }) => {
+  const original = '🙂 [ID_1] pilot pilot';
+  await page.goto('/');
+  await upload(page, original);
+  await button(page, 'Proceed to Sanitization').click();
+  await button(page, 'Sanitize').click();
+  await expect(button(page, 'Copy Sanitized Text')).toBeEnabled();
+  await page.locator('.glass-panel.cursor-text span').first().evaluate(span => {
+    const node = span.firstChild!;
+    const start = node.textContent!.indexOf('pilot');
+    window.getSelection()!.setBaseAndExtent(node, start, node, start + 5);
+    span.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  const input = page.getByPlaceholder(/Entity Type/);
+  await input.fill('ID');
+  await input.press('Enter');
+  const output = page.locator('.glass-card').filter({
+    has: page.getByRole('heading', { name: 'Sanitized Document' }),
+  }).locator('.glass-panel');
+  const exported = '🙂 [ID_1] [ID_2] [ID_2]';
+  await expect(output).toHaveText(exported);
+  await expect(output.locator('.cursor-pointer')).toHaveText(['[ID_2]', '[ID_2]']);
+  const reverts: string[] = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/tokens/revert')) reverts.push(request.postDataJSON().token);
+  });
+  // Click the literal's actual text, even though it has no wrapper element.
+  const point = await output.evaluate(element => {
+    const node = element.firstChild!;
+    const start = node.textContent!.indexOf('[ID_1]');
+    const range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, start + 6);
+    const rect = range.getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  });
+  await page.mouse.click(point.x, point.y);
+  await expect(button(page, 'Copy Sanitized Text')).toBeEnabled();
+  await output.getByText('[ID_2]', { exact: true }).last().click();
+  await expect(output).toHaveText(original);
+  expect(reverts).toEqual(['[ID_2]']);
+  await button(page, 'Next Step').click();
+  await upload(page, exported);
+  await button(page, 'Detokenize').click();
+  await expect(page.getByText(original, { exact: true })).toBeVisible();
+});
+
+test('a manual response cannot reuse a retired placeholder for a different value', async ({ page }) => {
+  await page.goto('/');
+  await upload(page, 'sample pilot@example.com');
+  await button(page, 'Proceed to Sanitization').click();
+  await button(page, 'Sanitize').click();
+  await page.getByText('[EMAIL_ADDRESS_1]', { exact: true }).first().click();
+  const source = page.locator('.glass-panel.cursor-text');
+  await expect(source.locator('.token-highlight')).toHaveCount(0);
+  await expect(button(page, 'Copy Sanitized Text')).toBeEnabled();
+  await page.route('**/api/tokens/manual', async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    expect(data.sanitized_text).toBe('[EMAIL_ADDRESS_2] pilot@example.com');
+    data.tokens[0].token = '[EMAIL_ADDRESS_1]';
+    data.sanitized_text = '[EMAIL_ADDRESS_1] pilot@example.com';
+    await route.fulfill({ response, json: data });
+  });
+  await source.locator('span').first().evaluate(span => {
+    const node = span.firstChild!;
+    window.getSelection()!.setBaseAndExtent(node, 0, node, 6);
+    span.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  const input = page.getByPlaceholder(/Entity Type/);
+  await input.fill('EMAIL_ADDRESS');
+  await input.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('Sanitize again');
+  await expect(button(page, 'Next Step')).toBeDisabled();
+  await expect(button(page, 'Copy Sanitized Text')).toHaveCount(0);
+  await expect(button(page, 'Download Sanitized File')).toHaveCount(0);
+});

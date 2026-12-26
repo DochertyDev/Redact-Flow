@@ -27,6 +27,8 @@ function toReviewResponse(
   // Verify every replacement and the untouched suffix, including zero findings.
   let cursor = 0;
   const parts: string[] = [];
+  const bindings = new Map<string, string>();
+  const identities = new Map<string, string>();
   const tokens = data.tokens.map(token => {
     const start = boundaries[token.start];
     const end = boundaries[token.end];
@@ -37,6 +39,12 @@ function toReviewResponse(
         token.token === token.original_value || text.slice(start, end) !== token.original_value) {
       throw new Error('Invalid token range in response.');
     }
+    if ((bindings.has(token.token) && bindings.get(token.token) !== token.original_value) ||
+        (identities.has(token.original_value) && identities.get(token.original_value) !== token.token)) {
+      throw new Error('Inconsistent token identity.');
+    }
+    bindings.set(token.token, token.original_value);
+    identities.set(token.original_value, token.token);
     parts.push(text.slice(cursor, start), token.token);
     cursor = end;
     return {
@@ -60,7 +68,7 @@ function toReviewResponse(
   };
 }
 
-// Placeholder numbers can change after an edit. Compare original spans instead.
+// Retained occurrences must keep both their original span and their identity.
 function validateEdit(
   result: SanitizeResponse,
   mapId: string,
@@ -83,7 +91,7 @@ function validateEdit(
   for (const token of result.tokens) {
     const prior = remaining.get(token.start);
     if (prior) {
-      if (token.end !== prior.end || token.entityType !== prior.entityType ||
+      if (token.token !== prior.token || token.end !== prior.end || token.entityType !== prior.entityType ||
           token.originalValue !== prior.originalValue) throw invalid;
       remaining.delete(token.start);
     } else {

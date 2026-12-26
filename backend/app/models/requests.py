@@ -30,7 +30,7 @@ class TokenUpdate(BaseModel):
     """
 
     token: str = Field(..., description="The token string (e.g., [PERSON_1]).")
-    original_value: str = Field(..., description="The new original value for the token.")
+    original_value: str = Field(..., description="The existing original value for the token.")
     entity_type: str = Field(..., description="The entity type of the token (e.g., PERSON).")
 
 
@@ -49,7 +49,7 @@ class ManualTokenRequest(BaseModel):
     """
     token_map_id: UUID = Field(..., description="The ID of the token map to update.")
     text_to_tokenize: str = Field(..., min_length=1, description="The exact text span to tokenize.")
-    entity_type: str = Field(..., description="The entity type for the manual token (e.g., EMPLOYEE_ID).")
+    entity_type: str = Field(..., pattern=r"^[^\[\]\r\n]{1,64}$", description="The entity type for the manual token (e.g., EMPLOYEE_ID).")
     start: int = Field(..., strict=True, ge=0, description="Inclusive start in Unicode code points from the beginning of the original text.")
     end: int = Field(..., strict=True, ge=0, description="Exclusive end in Unicode code points from the beginning of the original text.")
 

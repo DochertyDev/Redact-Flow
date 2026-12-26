@@ -12,31 +12,6 @@ import { apiService, recoveryMessage } from '../../services/api';
 import { TokenInfo } from '../../types';
 import { Download, ArrowRight, Maximize, BrushCleaning, Copy } from 'lucide-react';
 
-const generateSanitizedPlaceholderTokens = (text: string, allTokens: TokenInfo[]): TokenInfo[] => {
-  const placeholderTokens: TokenInfo[] = [];
-  const regex = /\[([A-Z_]+)_(\d+)\]/g; // Matches [ENTITY_TYPE_ID]
-  let match;
-  while ((match = regex.exec(text)) !== null) {
-    const fullPlaceholder = match[0]; // e.g., [PERSON_1]
-    const entityType = match[1];     // e.g., PERSON
-    const start = match.index;
-    const end = match.index + fullPlaceholder.length;
-
-    // Find the corresponding original TokenInfo to get the originalValue
-    const originalTokenInfo = allTokens.find(t => t.token === fullPlaceholder);
-
-    placeholderTokens.push({
-      token: fullPlaceholder,
-      entityType: entityType,
-      start: start,
-      end: end,
-      score: originalTokenInfo?.score || 1.0,
-      originalValue: originalTokenInfo?.originalValue || '',
-    });
-  }
-  return placeholderTokens;
-};
-
 export const ReviewPanel: React.FC = () => {
   const {
     sanitizedText,
@@ -83,7 +58,18 @@ export const ReviewPanel: React.FC = () => {
   const sanitizedTextRef = useRef<HTMLDivElement>(null);
   const isScrollingRef = useRef(false);
 
-  const sanitizedPlaceholderTokens = useMemo(() => generateSanitizedPlaceholderTokens(sanitizedText, tokens), [sanitizedText, tokens]);
+  // Project the validated original spans into the output in UTF-16 units.
+  // Token-shaped source text between replacements is always plain text.
+  const highlightedSanitizedText = useMemo(() => {
+    let shift = 0;
+    const occurrences = tokens.map(token => {
+      const start = token.start + shift;
+      const end = start + token.token.length;
+      shift = end - token.end;
+      return { ...token, start, end };
+    });
+    return highlightTokens(sanitizedText, occurrences);
+  }, [sanitizedText, tokens]);
 
   const handleTextSelection = () => {
     if (!originalTextRef.current || !currentDocument || !canExport) return;
@@ -180,7 +166,6 @@ export const ReviewPanel: React.FC = () => {
   };
 
   const highlightedOriginalText = currentDocument ? highlightTokens(currentDocument.text, tokens, selectionRange) : [];
-  const highlightedSanitizedText = highlightTokens(sanitizedText, sanitizedPlaceholderTokens);
 
   // Synchronized scrolling handler
   const handleScroll = (source: 'original' | 'sanitized') => {

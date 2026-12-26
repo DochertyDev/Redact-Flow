@@ -32,3 +32,36 @@ test('review, manually redact and revert across UTF-16 boundaries', async ({ pag
   await expect(output).toHaveText(`🙂 ${selected} SSN: [US_SSN_1].`);
   await expect(highlights).toHaveText(['123-45-6789']);
 });
+
+test('an older reply restores after adding and retiring an earlier same-type mark', async ({ page }) => {
+  const original = '🙂 🧭 SSN: 123-45-6789.';
+  await page.goto('/');
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'session.txt', mimeType: 'text/plain', buffer: Buffer.from(original),
+  });
+  await page.getByRole('button', { name: 'Proceed to Sanitization' }).click();
+  await page.getByRole('button', { name: 'Sanitize', exact: true }).click();
+  const output = page.locator('.glass-card').filter({
+    has: page.getByRole('heading', { name: 'Sanitized Document' }),
+  }).locator('.glass-panel');
+  await expect(output).toHaveText('🙂 🧭 SSN: [US_SSN_1].');
+  await page.locator('.glass-panel.cursor-text span').first().evaluate(span => {
+    const node = span.firstChild!;
+    const start = node.textContent!.indexOf('🧭');
+    window.getSelection()!.setBaseAndExtent(node, start, node, start + 2);
+    span.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  const input = page.getByPlaceholder(/Entity Type/);
+  await input.fill('US_SSN');
+  await input.press('Enter');
+  const reply = '🙂 [US_SSN_2] SSN: [US_SSN_1].';
+  await expect(output).toHaveText(reply);
+  await output.getByText('[US_SSN_2]', { exact: true }).click();
+  await expect(output).toHaveText('🙂 🧭 SSN: [US_SSN_1].');
+  await page.getByRole('button', { name: 'Next Step' }).click();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'reply.txt', mimeType: 'text/plain', buffer: Buffer.from(reply),
+  });
+  await page.getByRole('button', { name: 'Detokenize', exact: true }).click();
+  await expect(page.getByText(original, { exact: true })).toBeVisible();
+});

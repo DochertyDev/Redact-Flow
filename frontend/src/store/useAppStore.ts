@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { AppState, Document, SanitizeResponse, PopupState } from '../types/index.ts';
 
 interface AppStore extends AppState {
+  issued: ReadonlyMap<string, string>;
   setCurrentDocument: (doc: Document | null) => void;
   completeReview: (response: SanitizeResponse) => void;
   failReview: (message: string) => void;
@@ -30,6 +31,7 @@ const initialState = {
   currentDocument: null,
   sanitizedText: '',
   tokenMapId: '',
+  issued: new Map<string, string>(),
   tokens: [],
   llmOutput: '',
   detokenizedText: '',
@@ -53,14 +55,30 @@ export function canAdvance(state: AppState) {
 export const useAppStore = create<AppStore>((set, get) => ({
   ...initialState,
   setCurrentDocument: (doc) => set({ ...initialState, currentDocument: doc }),
-  completeReview: (response) => set({
-    ...idle,
-    sanitizedText: response.sanitized_text,
-    tokenMapId: response.token_map_id,
-    tokens: response.tokens,
-    llmOutput: '',
-    detokenizedText: '',
-    error: null,
+  completeReview: (response) => set(state => {
+    // Retired bindings remain valid for older replies. Check both directions
+    // before publishing a review and discard history on session reset.
+    const issued = new Map(state.issued);
+    const byValue = new Map<string, string>();
+    for (const [token, value] of issued) byValue.set(value, token);
+    for (const { token, originalValue } of response.tokens) {
+      if ((issued.has(token) && issued.get(token) !== originalValue) ||
+          (byValue.has(originalValue) && byValue.get(originalValue) !== token)) {
+        throw new Error('Inconsistent session binding.');
+      }
+      issued.set(token, originalValue);
+      byValue.set(originalValue, token);
+    }
+    return {
+      ...idle,
+      issued,
+      sanitizedText: response.sanitized_text,
+      tokenMapId: response.token_map_id,
+      tokens: response.tokens,
+      llmOutput: '',
+      detokenizedText: '',
+      error: null,
+    };
   }),
   failReview: (error) => set({
     ...initialState, currentDocument: get().currentDocument, currentStep: 2, error,
