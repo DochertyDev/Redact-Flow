@@ -1,0 +1,136 @@
+import { test, expect, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const approval = (page: Page) => page.getByLabel(/I reviewed the full outgoing/);
+
+async function scan(page: Page, text: string) {
+  await page.goto('/');
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'filename-marker.txt', mimeType: 'text/plain', buffer: Buffer.from(text),
+  });
+  await button(page, 'Proceed to Sanitization').click();
+  await button(page, 'Sanitize').click();
+  await expect(page.getByRole('region', { name: 'Export review' })).toBeVisible();
+}
+
+test('only approved plain text reaches the clipboard and file, including whitespace', async ({ page }) => {
+  const hidden = 'hidden-marker@example.com';
+  const source = '  🧭 e\u0301\t\n\nContact ' + hidden + '  \n';
+  await scan(page, source);
+  const copy = button(page, 'Copy Sanitized Text');
+  const save = button(page, 'Download Sanitized File');
+  const prepare = button(page, 'Prepare export');
+  await expect(prepare).toBeDisabled();
+  await page.getByLabel('Mask all highlighted matches').check();
+  await prepare.click();
+  const preview = page.getByLabel('Outgoing text', { exact: true });
+  await expect(preview).toBeVisible();
+  const payload = (await preview.textContent())!;
+  expect(payload).toMatch(/^ {2}🧭 e\u0301\t\n\nContact \[RF:[0-9a-f]{32}:1\] {2}\n$/);
+  await expect(copy).toBeDisabled();
+  await expect(save).toBeDisabled();
+  await approval(page).check();
+  if (process.env.REVIEW_SHOTS) {
+    for (const width of [1366, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 2100 : 1400 });
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      await page.screenshot({ path: process.env.REVIEW_SHOTS + '/' + width + '.png', fullPage: true, animations: 'disabled' });
+    }
+  }
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new DOMException('Denied'); };
+  });
+  await copy.click();
+  await expect(page.getByRole('alert')).toContainText('Failed to copy');
+  await expect(approval(page)).toBeChecked();
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async text => { document.body.dataset.copied = text; };
+  });
+  await copy.click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(await page.locator('body').getAttribute('data-copied')).toBe(payload);
+  const download = page.waitForEvent('download');
+  await save.click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('sanitized.txt');
+  expect(await readFile(await file.path(), 'utf8')).toBe(payload);
+  await page.evaluate(() => { URL.createObjectURL = () => { throw new Error(); }; });
+  await save.click();
+  await expect(page.getByRole('alert')).toContainText('Could not start');
+  await expect(copy).toBeEnabled();
+
+  await page.getByRole('button', { name: '[EMAIL_ADDRESS_1]' }).click();
+  await expect(preview).toHaveCount(0);
+  await expect(approval(page)).not.toBeChecked();
+  await expect(copy).toBeDisabled();
+  await expect(prepare).toBeDisabled();
+  await expect(page.getByText(/1 unresolved/)).toBeVisible();
+  const keep = page.getByLabel('Keep all listed text visible');
+  await keep.check();
+  await expect(page.getByText(/1 kept visible/)).toBeVisible();
+  await prepare.click();
+  await expect(preview).toBeVisible();
+  expect(await preview.textContent()).toBe(source);
+  await expect(copy).toBeDisabled();
+  await approval(page).check();
+  await expect(copy).toBeEnabled();
+  await keep.uncheck();
+  await expect(copy).toBeDisabled();
+  await expect(preview).toHaveCount(0);
+});
+
+test('zero findings still require approval and reset forgets it', async ({ page }) => {
+  const source = 'hello there';
+  await scan(page, source);
+  for (let i = 0; i < 2; i++) {
+    await expect(page.getByText(/No matches found/)).toBeVisible();
+    await button(page, 'Prepare export').click();
+    await expect(page.getByLabel('Outgoing text', { exact: true })).toHaveText(source);
+    await expect(button(page, 'Copy Sanitized Text')).toBeDisabled();
+    await expect(button(page, 'Download Sanitized File')).toBeDisabled();
+    await approval(page).check();
+    await expect(button(page, 'Copy Sanitized Text')).toBeEnabled();
+    await button(page, 'Previous Step').click();
+    await expect(page.getByLabel('Outgoing text', { exact: true })).toHaveCount(0);
+    if (!i) {
+      await page.locator('input[type=file]').setInputFiles({
+        name: 'same.txt', mimeType: 'text/plain', buffer: Buffer.from(source),
+      });
+      await button(page, 'Proceed to Sanitization').click();
+      await button(page, 'Sanitize').click();
+    }
+  }
+});
+
+for (const stage of ['exports', 'exports/retained']) {
+  test('late ' + stage + ' response cannot revive an approved session', async ({ page }) => {
+    const moduleRequest = page.waitForRequest(/\/src\/store\/useAppStore\.ts(\?|$)/);
+    await scan(page, 'hello there');
+    const storePath = (await moduleRequest).url();
+    await button(page, 'Prepare export').click();
+    await approval(page).check();
+    const release = Promise.withResolvers<void>();
+    const paused = Promise.withResolvers<void>();
+    if (stage === 'exports/retained') await page.route('**/api/exports', route => route.abort());
+    await page.route('**/api/' + stage, async route => {
+      const response = await route.fetch();
+      paused.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    });
+    await button(page, 'Prepare another export').click();
+    await paused.promise;
+    await expect(button(page, 'Copy Sanitized Text')).toBeDisabled();
+    await expect(button(page, 'Download Sanitized File')).toBeDisabled();
+    await page.evaluate(async path => (await import(path)).useAppStore.getState().resetState(), storePath);
+    const finished = page.waitForEvent('requestfinished', request => request.url().endsWith('/' + stage));
+    release.resolve();
+    await finished;
+    expect(await page.evaluate(async path => {
+      const { approved, prepared, exports, error } = (await import(path)).useAppStore.getState();
+      return { approved, prepared, exports, error };
+    }, storePath)).toEqual({ approved: null, prepared: null, exports: [], error: null });
+  });
+}

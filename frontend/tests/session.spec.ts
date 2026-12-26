@@ -158,7 +158,8 @@ for (const view of ['Sanitized', 'Detokenized']) {
         await button(page, 'Detokenize').click();
       }
       await deferCopy(page);
-      await button(page, `Copy ${view} Text`).click();
+      await button(page, view === "Detokenized" ? "Copy sensitive text" : "Copy Sanitized Text").click();
+      await expect(button(page, view === "Detokenized" ? "Download sensitive file" : "Download Sanitized File")).toBeDisabled();
       release();
       await expect(page.getByRole('status')).toContainText('could not confirm');
       await page.evaluate(result => window.dispatchEvent(new Event('copy-' + result)), outcome);

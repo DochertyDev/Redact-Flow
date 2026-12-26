@@ -5,14 +5,14 @@ import { Card } from '../common/Card';
 import { CheckCircle, RotateCcw } from 'lucide-react';
 
 export const DownloadPanel: React.FC = () => {
-  const { resetState } = useAppStore();
+  const { resetState, successMessage } = useAppStore();
 
   return (
     <Card className="p-8 max-w-2xl mx-auto mt-10 text-center animate-fade-in">
       <CheckCircle className="mx-auto text-success mb-6" size={64} />
       <h2 className="text-2xl font-bold text-gray-800 mb-4">Process Complete!</h2>
-      <p className="text-gray-600 mb-8">
-        Your document has been successfully detokenized. You can now start over or close the application.
+      <p role="status" className="text-gray-600 mb-8">
+        {successMessage} Use Previous Step to return to your reply before starting over.
       </p>
 
       <div className="mt-8 flex justify-center">
