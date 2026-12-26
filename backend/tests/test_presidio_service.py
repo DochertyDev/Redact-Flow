@@ -1,3 +1,5 @@
+from itertools import permutations
+
 import pytest
 from app.services.presidio_service import PresidioService
 from presidio_analyzer import RecognizerResult
@@ -107,3 +109,30 @@ def test_advanced_pii_detection_and_anonymization(advanced_presidio_service):
         "Once again, the clients name is [PERSON_1]."
     )
     assert sanitized_text == expected_sanitized_text
+
+
+@pytest.mark.parametrize("spans, expected", [
+    ([("A", 1, 8, .5), ("B", 2, 4, .9)], [(1, 8, "B", .9)]),
+    ([("A", 1, 5, .9), ("B", 4, 8, .5)], [(1, 8, "A", .9)]),
+    ([("Z", 1, 3, .9), ("A", 1, 8, .9)], [(1, 8, "A", .9)]),
+    ([("A", 1, 4, .5), ("B", 3, 6, .9), ("C", 5, 8, .7)], [(1, 8, "B", .9)]),
+    ([("A", 1, 3, .5), ("B", 3, 4, .9), ("C", 5, 8, .7)],
+     [(1, 3, "A", .5), (3, 4, "B", .9), (5, 8, "C", .7)]),
+])
+def test_conflict_coverage(presidio_service, spans, expected):
+    for order in permutations(spans):
+        results = [RecognizerResult(*span) for span in order]
+        resolved = presidio_service._resolve_conflicts(results)
+        assert [(r.start, r.end, r.entity_type, r.score) for r in resolved] == expected
+        assert [(r.entity_type, r.start, r.end, r.score) for r in results] == list(order)
+
+
+def test_anonymize_overlapping_dicts(presidio_service):
+    spans = [
+        dict(entity_type="A", start=1, end=8, score=.5),
+        dict(entity_type="B", start=2, end=4, score=.9),
+    ]
+    sanitized, mapping, info = presidio_service.anonymize_text("<abcdefg>", spans)
+    assert sanitized == "<[B_1]>"
+    assert mapping["[B_1]"]["original_value"] == "abcdefg"
+    assert [(item["start"], item["end"]) for item in info] == [(1, 8)]

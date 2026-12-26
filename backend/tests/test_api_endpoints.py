@@ -1,3 +1,4 @@
+from presidio_analyzer import RecognizerResult
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -182,3 +183,47 @@ def test_ssn_fallback_requires_label_and_complete_shape(client, text):
     assert response.status_code == 200
     assert response.json()["sanitized_text"] == text
     assert response.json()["tokens"] == []
+
+
+def test_overlapping_detections_round_trip(client, monkeypatch):
+    text = "<abcdefg>|<abcdefg>"
+    spans = [
+        RecognizerResult("A", 1, 5, .5),
+        RecognizerResult("B", 4, 8, .9),
+        RecognizerResult("B", 11, 18, .9),
+        RecognizerResult("B", 11, 18, .9),
+    ]
+    monkeypatch.setattr(app.state.presidio_service.analyzer, "analyze", lambda **kwargs: spans)
+    response = client.post("/api/sanitize", json={"text": text})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["sanitized_text"] == "<[B_1]>|<[B_1]>"
+    assert [(t["start"], t["end"]) for t in data["tokens"]] == [(1, 8), (11, 18)]
+
+    restored = client.post("/api/detokenize", json={
+        "token_map_id": data["token_map_id"], "text": data["sanitized_text"],
+    })
+    assert restored.status_code == 200
+    assert restored.json()["detokenized_text"] == text
+
+
+def test_labelled_ssn_overlapping_earlier_span(client, monkeypatch):
+    text = "Test SSN: 123-45-6789."
+    analyzer = app.state.presidio_service.analyzer
+    analyze = analyzer.analyze
+
+    def with_earlier_span(**kwargs):
+        # Keep the real labelled SSN detection and overlap its first three digits.
+        earlier = RecognizerResult("OTHER", text.index("SSN"), text.index("-"), 0.2)
+        return [earlier, *analyze(**kwargs)]
+
+    monkeypatch.setattr(analyzer, "analyze", with_earlier_span)
+    response = client.post("/api/sanitize", json={
+        "text": text, "presidio_config": {"entities": ["US_SSN"]},
+    })
+    assert response.status_code == 200
+    data = response.json()
+    assert data["sanitized_text"] == "Test [US_SSN_1]."
+    token, = data["tokens"]
+    assert (token["start"], token["end"]) == (text.index("SSN"), text.index("."))
+    assert token["original_value"] == "SSN: 123-45-6789"
