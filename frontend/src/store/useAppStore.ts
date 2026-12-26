@@ -7,7 +7,8 @@ interface AppStore extends AppState {
   failReview: (message: string) => void;
   setLlmOutput: (output: string) => void;
   setDetokenizedText: (text: string) => void;
-  setLoading: (isLoading: boolean) => void;
+  activeRequest: symbol | null;
+  beginRequest: (revertingToken?: string | null) => { current: () => boolean; finish: () => void };
   setError: (error: string | null) => void;
   setSuccessMessage: (message: string | null) => void;
   resetState: () => void;
@@ -21,10 +22,11 @@ interface AppStore extends AppState {
   goToPreviousStep: () => void;
   // Token revert state
   revertingToken: string | null;
-  setRevertingToken: (token: string | null) => void;
 }
 
-const initialState: AppState = {
+const idle = { activeRequest: null, isLoading: false, revertingToken: null };
+const initialState = {
+  ...idle,
   currentDocument: null,
   sanitizedText: '',
   tokenMapId: '',
@@ -32,12 +34,10 @@ const initialState: AppState = {
   llmOutput: '',
   detokenizedText: '',
   currentStep: 1,
-  isLoading: false,
   error: null,
   successMessage: null,
   popupState: null, // Initial state for popup
   selectionRange: null, // Initial state for selection highlight
-  revertingToken: null,
 };
 
 export function canAdvance(state: AppState) {
@@ -54,6 +54,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   ...initialState,
   setCurrentDocument: (doc) => set({ ...initialState, currentDocument: doc }),
   completeReview: (response) => set({
+    ...idle,
     sanitizedText: response.sanitized_text,
     tokenMapId: response.token_map_id,
     tokens: response.tokens,
@@ -64,9 +65,18 @@ export const useAppStore = create<AppStore>((set, get) => ({
   failReview: (error) => set({
     ...initialState, currentDocument: get().currentDocument, currentStep: 2, error,
   }),
-  setLlmOutput: (output) => set({ llmOutput: output, detokenizedText: '', error: null }),
+  setLlmOutput: (output) => set({ ...idle, llmOutput: output, detokenizedText: '', error: null }),
   setDetokenizedText: (text) => set({ detokenizedText: text }),
-  setLoading: (isLoading) => set({ isLoading: isLoading }),
+  // Replacement inputs and resets revoke ownership, including late finally blocks.
+  beginRequest: (revertingToken = null) => {
+    const activeRequest = Symbol();
+    const current = () => get().activeRequest === activeRequest;
+    set({ activeRequest, isLoading: true, revertingToken, error: null, successMessage: null });
+    return {
+      current,
+      finish: () => { if (current()) set(idle); },
+    };
+  },
   setError: (error) => set({ error: error }),
   setSuccessMessage: (message) => set({ successMessage: message }),
   resetState: () => set(initialState),
@@ -89,5 +99,4 @@ export const useAppStore = create<AppStore>((set, get) => ({
       set({ currentStep: currentStep - 1, error: null, popupState: null, selectionRange: null });
     }
   },
-  setRevertingToken: (token) => set({ revertingToken: token }),
 }));

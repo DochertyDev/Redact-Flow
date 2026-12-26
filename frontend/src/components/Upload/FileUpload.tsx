@@ -4,6 +4,7 @@ import { FileText, UploadCloud, XCircle, Type, Upload } from 'lucide-react';
 import { Button } from '../common/Button';
 import { Card } from '../common/Card';
 import { readTextFile } from '../../utils/fileReader';
+import { useAppStore } from '../../store/useAppStore';
 import { Document } from '../../types';
 import { MAX_FILE_SIZE_BYTES } from '../../constants';
 
@@ -25,7 +26,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
   const [pastedText, setPastedText] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [inputMode, setInputMode] = useState<'upload' | 'paste'>('upload');
-  const [reading, setReading] = useState(false);
+  const { isLoading: reading, beginRequest } = useAppStore();
   const pastedLength = Array.from(pastedText).length;
 
   const onDrop = useCallback(async (acceptedFiles: File[], fileRejections: FileRejection[]) => {
@@ -58,9 +59,10 @@ export const FileUpload: React.FC<FileUploadProps> = ({
 
     // Clear pasted text when a file is uploaded
     setPastedText('');
-    setReading(true);
+    const request = beginRequest();
     try {
       const content = await readTextFile(file);
+      if (!request.current()) return;
       if (!content.trim() || Array.from(content).length > MAX_CHAR_LIMIT) {
         setError(content.trim() ? limitError : 'Choose a file containing text.');
         return;
@@ -74,11 +76,11 @@ export const FileUpload: React.FC<FileUploadProps> = ({
         mimeType: file.type,
       });
     } catch {
-      setError('Could not read this file. Choose another .txt file and try again.');
+      if (request.current()) setError('Could not read this file. Choose another .txt file and try again.');
     } finally {
-      setReading(false);
+      request.finish();
     }
-  }, [onFileSelect]);
+  }, [onFileSelect, beginRequest]);
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,

@@ -14,7 +14,7 @@ import { MAX_FILE_SIZE_BYTES } from '../../constants';
 // }
 
 export const DetokenizationView: React.FC = () => {
-  const { tokenMapId, detokenizedText, llmOutput, isLoading, setLoading, setLlmOutput, setDetokenizedText, setError, failReview, currentDocument, goToNextStep } = useAppStore();
+  const { tokenMapId, detokenizedText, llmOutput, isLoading, beginRequest, setLlmOutput, setDetokenizedText, setError, failReview, currentDocument, goToNextStep } = useAppStore();
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [pastedText, setPastedText] = useState<string>(llmOutput);
@@ -52,18 +52,19 @@ export const DetokenizationView: React.FC = () => {
 
     // Clear pasted text when a file is uploaded
     setPastedText('');
-    setLoading(true);
+    const request = beginRequest();
     try {
       const content = await readTextFile(file);
+      if (!request.current()) return;
       setSelectedFile(file);
       setFileContent(content);
       setLlmOutput(content);
     } catch {
-      setErrorFile('Could not read this file. Choose another .txt file and try again.');
+      if (request.current()) setErrorFile('Could not read this file. Choose another .txt file and try again.');
     } finally {
-      setLoading(false);
+      request.finish();
     }
-  }, [setLlmOutput, setLoading]);
+  }, [setLlmOutput, beginRequest]);
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
@@ -119,16 +120,16 @@ export const DetokenizationView: React.FC = () => {
     if (!llmOutput || !tokenMapId) return;
 
     setDetokenizedText('');
-    setLoading(true);
-    setError(null);
+    const request = beginRequest();
     try {
       const response = await apiService.detokenize(tokenMapId, llmOutput);
-      setDetokenizedText(response.detokenized_text);
+      if (request.current()) setDetokenizedText(response.detokenized_text);
     } catch (err: unknown) {
+      if (!request.current()) return;
       if (err instanceof SessionExpired) failReview(recoveryMessage(err));
       else setError(recoveryMessage(err));
     } finally {
-      setLoading(false);
+      request.finish();
     }
   };
 

@@ -102,15 +102,20 @@ class PresidioService:
         try:
             # 1. Get all potential results from the analyzer
             initial_results = self.analyzer.analyze(text=text, entities=entities, language='en')
+            if not isinstance(initial_results, list):
+                raise ValueError("Invalid detector output.")
             logger.debug(f"Analyzed text and found {len(initial_results)} initial entities.")
 
             # Validate before merging so an overlap cannot hide a malformed span.
             for result in initial_results:
                 if (
-                    type(result.start) is not int or type(result.end) is not int
+                    not isinstance(result, RecognizerResult)
+                    or not isinstance(result.entity_type, str) or not result.entity_type.strip()
+                    or type(result.score) not in (int, float) or not 0 <= result.score <= 1
+                    or type(result.start) is not int or type(result.end) is not int
                     or not 0 <= result.start < result.end <= len(text)
                 ):
-                    raise ValueError("Invalid detector range.")
+                    raise ValueError("Invalid detector result.")
 
             # 2. Resolve conflicts to get a clean list
             final_results = self._resolve_conflicts(initial_results)

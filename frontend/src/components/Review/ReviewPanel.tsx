@@ -53,9 +53,8 @@ export const ReviewPanel: React.FC = () => {
     closePopup,
     setSelectionRange,
     isLoading,
-    setLoading,
+    beginRequest,
     revertingToken,
-    setRevertingToken,
     successMessage,
     setSuccessMessage,
   } = useAppStore();
@@ -67,15 +66,14 @@ export const ReviewPanel: React.FC = () => {
       return;
     }
 
-    setLoading(true);
-    setError(null);
+    const request = beginRequest();
     try {
       const response = await apiService.sanitize(currentDocument.text);
-      completeReview(response);
+      if (request.current()) completeReview(response);
     } catch (error) {
-      failReview(recoveryMessage(error));
+      if (request.current()) failReview(recoveryMessage(error));
     } finally {
-      setLoading(false);
+      request.finish();
     }
   };
 
@@ -141,17 +139,16 @@ export const ReviewPanel: React.FC = () => {
       return; // Prevent multiple simultaneous reverts
     }
 
-    setRevertingToken(token.token);
-    setError(null);
+    const request = beginRequest(token.token);
 
     try {
-      const response = await apiService.revertToken(tokenMapId, token.token, currentDocument.text);
+      const response = await apiService.revertToken(tokenMapId, token.token, currentDocument.text, tokens);
       
-      completeReview(response);
+      if (request.current()) completeReview(response);
     } catch (error) {
-      failReview(recoveryMessage(error) + ' Sanitize again and recheck manual edits.');
+      if (request.current()) failReview(recoveryMessage(error) + ' Sanitize again and recheck manual edits.');
     } finally {
-      setRevertingToken(null);
+      request.finish();
     }
   };
 
@@ -255,8 +252,8 @@ export const ReviewPanel: React.FC = () => {
                               <Maximize size={20} />
                             </Button>
                           </Tooltip>
-                          <Button onClick={handleSanitize} loading={isLoading} disabled={!currentDocument || isLoading || sanitizedText !== ''}>
-                            {isLoading ? 'Sanitizing...' : (
+                          <Button onClick={handleSanitize} loading={isLoading && !tokenMapId} disabled={!currentDocument || isLoading || sanitizedText !== ''}>
+                            {isLoading && !tokenMapId ? 'Sanitizing...' : (
                               <span className="flex items-center justify-center">
                                 <BrushCleaning size={20} className="mr-2" />
                                 Sanitize
@@ -351,7 +348,7 @@ export const ReviewPanel: React.FC = () => {
                         className="glass-panel p-4 rounded-lg flex-1 overflow-auto text-gray-700 whitespace-pre-wrap"
                         onScroll={() => handleScroll('sanitized')}
                       >
-                        {highlightedSanitizedText.map((segment, index) => (
+                        {isLoading ? <span role="status">Updating redactions…</span> : highlightedSanitizedText.map((segment, index) => (
                           <TokenHighlight key={index} segment={segment} onTokenClick={handleTokenClick} />
                         ))}
                       </div>
@@ -366,7 +363,7 @@ export const ReviewPanel: React.FC = () => {
                 )}
               </div>
             </div>
-            {sanitizedText && (
+            {sanitizedText && !isLoading && (
             <TokenSidebar
               isOpen={isSidebarOpen}
               onToggle={() => setIsSidebarOpen(!isSidebarOpen)}

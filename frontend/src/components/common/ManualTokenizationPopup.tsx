@@ -11,7 +11,8 @@ export const ManualTokenizationPopup: React.FC = () => {
     tokenMapId,
     completeReview,
     failReview,
-    setLoading,
+    beginRequest,
+    tokens,
     setSuccessMessage,
     isLoading,
   } = useAppStore();
@@ -39,9 +40,8 @@ export const ManualTokenizationPopup: React.FC = () => {
       return;
     }
 
-    setLoading(true);
+    const request = beginRequest();
     setLocalError(null);
-    setSuccessMessage(null);
     try {
       const response = await apiService.manualTokenize(
         tokenMapId,
@@ -49,24 +49,17 @@ export const ManualTokenizationPopup: React.FC = () => {
         manualEntityType,
         popupState!.start,
         popupState!.end,
-        currentDocument.text
+        currentDocument.text,
+        tokens
       );
+      if (!request.current()) return;
       completeReview(response);
-      
-      // Show success message with additional occurrences info
-      if (response.additional_occurrences !== undefined && response.additional_occurrences > 0) {
-        setSuccessMessage(
-          `Tokenized "${popupState!.text}" and found ${response.additional_occurrences} additional occurrence${response.additional_occurrences === 1 ? '' : 's'}`
-        );
-      } else {
-        setSuccessMessage(`Successfully tokenized "${popupState!.text}"`);
-      }
-      
+      setSuccessMessage('Redaction applied. Review the updated document.');
       closePopup();
     } catch (err: unknown) {
-      failReview(recoveryMessage(err) + ' Sanitize again and recheck manual edits.');
+      if (request.current()) failReview(recoveryMessage(err) + ' Sanitize again and recheck manual edits.');
     } finally {
-      setLoading(false);
+      request.finish();
     }
   };
 

@@ -115,12 +115,82 @@ test('a pending or failed review change cannot export the previous scan', async 
   });
   await page.getByText('[EMAIL_ADDRESS_1]', { exact: true }).first().click();
   await expect(copy).toBeDisabled();
+  await expect(page.getByText('[EMAIL_ADDRESS_1]', { exact: true })).not.toBeVisible();
   await expect(download).toBeDisabled();
   await expect(button(page, 'Previous Step')).toBeDisabled();
+  if (process.env.PENDING_SCREENSHOT) {
+    await page.screenshot({ path: process.env.PENDING_SCREENSHOT });
+  }
   await expect(button(page, 'Next Step')).toBeDisabled();
   release();
   await expect(page.getByRole('alert')).toContainText('Sanitize again');
   await expect(copy).toHaveCount(0);
   await expect(download).toHaveCount(0);
   await expect(button(page, 'Sanitize')).toBeEnabled();
+});
+
+test('overlapping reads cannot replace a newer reply during restoration', async ({ page }) => {
+  await page.goto('/');
+  await upload(page, 'synthetic@example.com');
+  await button(page, 'Proceed to Sanitization').click();
+  await button(page, 'Sanitize').click();
+  await button(page, 'Next Step').click();
+  const input = page.locator('input[type=file]');
+  await input.evaluate(element => {
+    const fileInput = element as HTMLInputElement;
+    // Queue both change events before React disables the input.
+    FileReader.prototype.readAsText = function(file: File) {
+      window.addEventListener(file.name, () => {
+        Object.defineProperty(this, 'result', { value: file.name });
+        this.dispatchEvent(new ProgressEvent('load'));
+      }, { once: true });
+    };
+    for (const name of ['older.txt', 'newer.txt']) {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([name], name, { type: 'text/plain' }));
+      fileInput.files = transfer.files;
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event('newer.txt')));
+  const restore = button(page, 'Detokenize');
+  await expect(restore).toBeEnabled();
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/detokenize', async route => {
+    await wait;
+    await route.continue();
+  });
+  const request = page.waitForRequest('**/api/detokenize');
+  await restore.click();
+  await request;
+  await page.evaluate(() => window.dispatchEvent(new Event('older.txt')));
+  await expect.soft(button(page, 'Detokenizing...')).toBeDisabled();
+  release();
+  await expect(button(page, 'Download Detokenized File')).toBeEnabled();
+  await expect(page.getByText('older.txt', { exact: true })).toHaveCount(0);
+});
+
+test('a same-map manual response missing the selection blocks sharing', async ({ page }) => {
+  await page.goto('/');
+  await upload(page, 'sample');
+  await button(page, 'Proceed to Sanitization').click();
+  const scan = page.waitForResponse('**/api/sanitize');
+  await button(page, 'Sanitize').click();
+  const original = await (await scan).json();
+  expect(original.tokens).toEqual([]);
+  await page.route('**/api/tokens/manual', route => route.fulfill({ json: original }));
+  await expect(button(page, 'Copy Sanitized Text')).toBeEnabled();
+  await page.locator('.glass-panel.cursor-text span').first().evaluate(span => {
+    window.getSelection()!.selectAllChildren(span);
+    span.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  const input = page.getByPlaceholder(/Entity Type/);
+  await input.fill('ID');
+  await input.press('Enter');
+  await expect(page.getByRole('alert')).toContainText('Sanitize again');
+  await expect(button(page, 'Next Step')).toBeDisabled();
+  await expect(button(page, 'Copy Sanitized Text')).toHaveCount(0);
+  await expect(button(page, 'Download Sanitized File')).toHaveCount(0);
+  await expect(page.locator('.glass-panel.cursor-text')).toHaveText('sample');
 });

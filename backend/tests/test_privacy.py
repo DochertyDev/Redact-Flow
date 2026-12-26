@@ -160,3 +160,38 @@ def test_empty_mapping_is_not_an_expired_session(client):
     })
     assert restored.status_code == 200
     assert restored.json()["detokenized_text"] == "hello again"
+
+
+@pytest.mark.parametrize("results", [{}, "", (), [object()]])
+def test_malformed_detector_output_fails_closed(client, monkeypatch, results):
+    monkeypatch.setattr(app.state.presidio_service.analyzer, "analyze", lambda **kwargs: results)
+    maps = app.state.token_map_service.token_maps
+    before = set(maps)
+    response = client.post("/api/sanitize", json={"text": EMAIL})
+    assert response.status_code == 500
+    assert response.json()["code"] == "SANITIZATION_ERROR"
+    assert set(maps) == before
+
+
+@pytest.mark.parametrize("operation", ["manual", "revert"])
+def test_expiry_between_read_and_save(client, monkeypatch, operation):
+    result = client.post("/api/sanitize", json={"text": "sample " + EMAIL}).json()
+    service = app.state.token_map_service
+    save = service.update_token_map_entry_after_manual_tokenization
+
+    def expire_then_save(**kwargs):
+        entry = service.get_token_map_entry(kwargs["token_map_id"])
+        assert entry is not None
+        entry.expires_at = 0
+        return save(**kwargs)
+
+    monkeypatch.setattr(service, "update_token_map_entry_after_manual_tokenization", expire_then_save)
+    edit = ({"start": 0, "end": 6, "text_to_tokenize": "sample", "entity_type": "ID"}
+            if operation == "manual" else {"token": result["tokens"][0]["token"]})
+    response = client.post("/api/tokens/" + operation, json={
+        "token_map_id": result["token_map_id"], **edit,
+    })
+    assert response.status_code == 404
+    assert response.json() == {
+        "code": "TOKEN_MAP_NOT_FOUND", "message": "Token map not found or expired.", "details": None,
+    }

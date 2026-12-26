@@ -1,6 +1,6 @@
 import axios, { AxiosInstance, AxiosError } from 'axios';
 import { DetokenizeRequest, TokenUpdate, TokenUpdateRequest, PresidioConfig, BackendSanitizeResponse } from '../types';
-import { DetokenizeResponse, ErrorResponse, SanitizeResponse } from '../types';
+import { DetokenizeResponse, ErrorResponse, SanitizeResponse, TokenInfo } from '../types';
 
 // All ranges are half-open on the unmodified original document. Python and
 // the wire count Unicode code points. DOM ranges and JS slices count UTF-16 units.
@@ -34,7 +34,7 @@ function toReviewResponse(
         start === undefined || end === undefined || start >= end || start < cursor ||
         typeof token.token !== 'string' || !/^\[.+_\d+\]$/.test(token.token) ||
         typeof token.entity_type !== 'string' || !Number.isFinite(token.score) ||
-        text.slice(start, end) !== token.original_value) {
+        token.token === token.original_value || text.slice(start, end) !== token.original_value) {
       throw new Error('Invalid token range in response.');
     }
     parts.push(text.slice(cursor, start), token.token);
@@ -58,6 +58,44 @@ function toReviewResponse(
     tokens,
     processing_time_ms: data.processing_time_ms,
   };
+}
+
+// Placeholder numbers can change after an edit. Compare original spans instead.
+function validateEdit(
+  result: SanitizeResponse,
+  mapId: string,
+  previous: TokenInfo[],
+  edit: { remove: string } | { start: number; end: number; value: string; type: string }
+) {
+  const invalid = new Error('Unexpected review changes.');
+  if (result.token_map_id !== mapId) throw invalid;
+  const remaining = new Map(previous.map(token => [token.start, token]));
+  if ('remove' in edit) {
+    for (const token of previous) {
+      if (token.token === edit.remove) remaining.delete(token.start);
+    }
+    if (remaining.size === previous.length) throw invalid;
+  } else if (remaining.has(edit.start)) {
+    throw invalid;
+  }
+
+  let selected = false;
+  for (const token of result.tokens) {
+    const prior = remaining.get(token.start);
+    if (prior) {
+      if (token.end !== prior.end || token.entityType !== prior.entityType ||
+          token.originalValue !== prior.originalValue) throw invalid;
+      remaining.delete(token.start);
+    } else {
+      // Manual edits may also mask other exact occurrences of the selection.
+      if ('remove' in edit || token.originalValue !== edit.value || token.entityType !== edit.type) {
+        throw invalid;
+      }
+      if (token.start === edit.start && token.end === edit.end) selected = true;
+    }
+  }
+  if (remaining.size || (!('remove' in edit) && !selected)) throw invalid;
+  return result;
 }
 
 export class SessionExpired extends Error {}
@@ -143,7 +181,8 @@ class ApiService {
     entityType: string,
     start: number,
     end: number,
-    originalText: string
+    originalText: string,
+    previous: TokenInfo[]
   ): Promise<SanitizeResponse> {
     const boundaries = utf16Boundaries(originalText);
     // A UTF-16 index inside a surrogate pair has no code point boundary.
@@ -159,15 +198,17 @@ class ApiService {
       start: pointStart,
       end: pointEnd,
     });
-    return toReviewResponse(response.data, originalText, boundaries);
+    return validateEdit(toReviewResponse(response.data, originalText, boundaries), tokenMapId, previous, {
+      start, end, value: textToTokenize, type: entityType,
+    });
   }
 
-  public async revertToken(tokenMapId: string, token: string, originalText: string): Promise<SanitizeResponse> {
+  public async revertToken(tokenMapId: string, token: string, originalText: string, previous: TokenInfo[]): Promise<SanitizeResponse> {
     const response = await this.api.post<BackendSanitizeResponse>('/tokens/revert', {
       token_map_id: tokenMapId,
       token: token,
     });
-    return toReviewResponse(response.data, originalText);
+    return validateEdit(toReviewResponse(response.data, originalText), tokenMapId, previous, { remove: token });
   }
 }
 
