@@ -125,10 +125,18 @@ The backend exposes the following RESTful API endpoints:
     }
     ```
 
-### Update Tokens
+### Review identity and lifetime
+
+Each live map keeps one binding per exact source string, including retired placeholders. Active occurrences retain individual labels and code point offsets. A manual selection uses its first issued placeholder if already known. New values advance the label counter past all issued numbers and skip placeholder literals in the source. Manual labels accept 1–64 characters excluding square brackets and CR/LF.
+
+Revert removes all active occurrences of a placeholder. An unknown or already retired target returns HTTP 409. Successful manual edits and reverts renew the TTL. A stale concurrent write or an edit exceeding 2,000,000 code points of retired placeholders plus their values returns HTTP 409 without publishing changes or evicting history. Missing or expired maps return HTTP 404. Keep the original and check previous edits before starting over.
+
+Restore substitutes issued placeholders once, including those from older reviews, until deletion, expiry or process shutdown. Unknown strings are left in place. There is no export membership check or cross-session protection yet (issue #30).
+
+### Confirm existing tokens (legacy)
 
 * **Endpoint:** `POST /api/tokens/update`
-* **Description:** Allows manual updates to specific token mappings within an existing token map.
+* **Description:** Accepts only an exact match for every issued binding, including its first entity type. Unknown or changed bindings reject the entire batch with HTTP 409. To correct a span, revert and select it again.
 * **Request Body (`application/json`):**
 
     ```json

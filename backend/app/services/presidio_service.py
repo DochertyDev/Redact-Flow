@@ -1,4 +1,5 @@
 import logging
+import re
 from collections import defaultdict
 from copy import copy
 from typing import Dict, List, Optional, Tuple
@@ -7,6 +8,8 @@ from presidio_analyzer import AnalyzerEngine, RecognizerResult
 from presidio_anonymizer import AnonymizerEngine
 
 logger = logging.getLogger(__name__)
+
+PLACEHOLDER = re.compile(r"\[[^\[\]\r\n]+_[0-9]+\]")
 
 
 class PresidioService:
@@ -127,125 +130,62 @@ class PresidioService:
             logger.error("An error occurred during text analysis")
             raise
 
-    def filter_results_by_token(self, original_text: str, existing_results: List[Dict], token_to_remove: str, token_mapping: Dict[str, Dict]) -> List[RecognizerResult]:
-        """
-        Filters out the RecognizerResult that corresponds to a specific token.
-        This is used when reverting a token back to its original value.
-        
-        Args:
-            original_text: The original document text
-            existing_results: List of existing result dictionaries
-            token_to_remove: The token string to remove (e.g., '[PERSON_1]')
-            token_mapping: The current token mapping to find the original value
-        
-        Returns:
-            List[RecognizerResult]: Filtered list of recognizer results
-        """
-        if token_to_remove not in token_mapping:
-            logger.warning("Token not found in token mapping.")
-            return [RecognizerResult(
-                entity_type=res_dict["entity_type"],
-                start=res_dict["start"],
-                end=res_dict["end"],
-                score=res_dict["score"],
-            ) for res_dict in existing_results]
-        
-        original_value = token_mapping[token_to_remove]["original_value"]
-        
-        # Convert existing_results (List[Dict]) to List[RecognizerResult], excluding the token to revert
-        filtered_results = []
-        for res_dict in existing_results:
-            text_span = original_text[res_dict["start"]:res_dict["end"]]
-            # Skip the result that matches the original value of the token we're reverting
-            if text_span == original_value:
-                logger.debug(f"Filtering out result for token at position {res_dict['start']}-{res_dict['end']}")
-                continue
-            
-            filtered_results.append(
-                RecognizerResult(
-                    entity_type=res_dict["entity_type"],
-                    start=res_dict["start"],
-                    end=res_dict["end"],
-                    score=res_dict["score"],
-                )
-            )
-        
-        logger.info(f"Filtered results: {len(filtered_results)} results remaining.")
-        return filtered_results
+    def anonymize_text(
+        self, text: str, analyzer_results: List[RecognizerResult] | List[Dict],
+        issued: Optional[Dict[str, Dict]] = None,
+    ) -> Tuple[str, Dict[str, Dict], List[Dict]]:
+        """Return the current rendering, all issued bindings and active occurrences.
 
-    def anonymize_text(self, text: str, analyzer_results: List[RecognizerResult]) -> Tuple[str, Dict[str, Dict], List[Dict]]:
+        Identity follows the exact value, even across different occurrence labels.
+        Build a new map so failed or competing edits cannot affect the live one.
         """
-        Anonymizes the given text by replacing detected PII with unique, consistent tokens.
-        """
-        if not analyzer_results:
-            return text, {}, []
-
-        # --- Defensive data conversion ---
-        # Ensure analyzer_results are RecognizerResult objects, not dicts.
         if analyzer_results and isinstance(analyzer_results[0], dict):
-            logger.warning("anonymize_text received a list of dicts, converting to RecognizerResult objects.")
             analyzer_results = [
-                RecognizerResult(
-                    entity_type=res["entity_type"],
-                    start=res["start"],
-                    end=res["end"],
-                    score=res["score"],
-                )
-                for res in analyzer_results
+                RecognizerResult(entity_type=row["entity_type"], start=row["start"],
+                                 end=row["end"], score=row["score"])
+                for row in analyzer_results
             ]
 
-        consistency_map = {}
-        entity_counters = defaultdict(int)
-        
-        sorted_results = self._resolve_conflicts(analyzer_results)
+        mappings = dict(issued or {})
+        by_value = {}
+        counters = defaultdict(int)
+        for token, details in mappings.items():
+            by_value[details["original_value"]] = token
+            label, number = token[1:-1].rsplit("_", 1)
+            counters[label] = max(counters[label], int(number))
 
-        for result in sorted_results:
-            original_pii = text[result.start:result.end]
-            if original_pii not in consistency_map:
-                entity_type = result.entity_type
-                entity_counters[entity_type] += 1
-                token = f"[{entity_type}_{entity_counters[entity_type]}]"
-                consistency_map[original_pii] = {
-                    "token": token,
-                    "entity_type": entity_type,
-                    "score": result.score,
+        # Source literals must not start resolving after a later edit.
+        reserved = {match.group() for match in PLACEHOLDER.finditer(text)}
+        output_parts = []
+        tokens_info = []
+        last_end = 0
+        for result in self._resolve_conflicts(analyzer_results):
+            value = text[result.start:result.end]
+            label = result.entity_type
+            if value not in by_value:
+                while True:
+                    counters[label] += 1
+                    token = f"[{label}_{counters[label]}]"
+                    if token not in reserved:
+                        break
+                if not PLACEHOLDER.fullmatch(token):
+                    raise ValueError("Invalid entity label.")
+                by_value[value] = token
+                mappings[token] = {
+                    "original_value": value, "entity_type": label, "score": result.score,
                 }
 
-        output_parts = []
-        last_end = 0
-        for result in sorted_results:
-            output_parts.append(text[last_end:result.start])
-            original_pii = text[result.start:result.end]
-            output_parts.append(consistency_map[original_pii]["token"])
+            token = by_value[value]
+            output_parts.extend((text[last_end:result.start], token))
             last_end = result.end
-        
+            tokens_info.append({
+                "token": token, "original_value": value, "entity_type": label,
+                "start": result.start, "end": result.end, "score": result.score,
+            })
+
         output_parts.append(text[last_end:])
-        anonymized_text = "".join(output_parts)
-
-        token_mapping = {
-            details["token"]: {
-                "original_value": original_pii,
-                "entity_type": details["entity_type"],
-                "score": details["score"],
-            }
-            for original_pii, details in consistency_map.items()
-        }
-
-        tokens_info = [
-            {
-                "token": consistency_map[text[res.start:res.end]]["token"],
-                "original_value": text[res.start:res.end], # <--- Add this
-                "entity_type": res.entity_type,
-                "start": res.start,
-                "end": res.end,
-                "score": res.score,
-            }
-            for res in sorted_results
-        ]
-
         logger.info("Anonymized %d occurrences.", len(tokens_info))
-
-        return anonymized_text, token_mapping, tokens_info
+        return "".join(output_parts), mappings, tokens_info
 
     def integrate_manual_token(
         self,
