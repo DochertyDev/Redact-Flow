@@ -179,7 +179,7 @@ For the easiest way to run RedactFlow, download and install the pre-built deskto
 
 ### Running in Development (Docker)
 
-The development Compose file publishes ports without restricting them to loopback. Use synthetic data and check host exposure before starting.
+Compose publishes the UI and API on host loopback only (127.0.0.1, ports 5173 and 8000). The servers listen on all interfaces inside their containers for Docker networking. Use synthetic data and check the effective port bindings with `docker compose config`.
 
 #### Prerequisites
 
@@ -197,7 +197,7 @@ Before you begin, ensure you have the following installed:
     ```
 
 2.  **Build the Docker Images:**
-    This command reads the `Dockerfile`s for both the backend and frontend services and creates the necessary Docker images. You only need to run this command once, or whenever you make changes to the `Dockerfile`s or the `requirements.txt`/`package.json` files.
+    This command reads the `Dockerfile`s for both the backend and frontend services and creates the necessary Docker images. You only need to run this command once, or whenever you make changes to the `Dockerfile`s or `requirements.txt`, `package.json` or `package-lock.json`.
 
     ```bash
     docker compose build
@@ -208,10 +208,10 @@ Before you begin, ensure you have the following installed:
 To start both the backend and frontend services using Docker Compose for development, navigate to the root `Redact-Flow` directory and use:
 
 ```bash
-docker compose up -d
+docker compose up -d --renew-anon-volumes
 ```
 
-Once started, the application will typically be accessible in your web browser at `http://localhost:5173`.
+Renewing the anonymous dependency volumes on container recreation prevents stale dependencies from masking a rebuilt image. Open `http://localhost:5173` in your browser.
 
 To stop the application, run:
 

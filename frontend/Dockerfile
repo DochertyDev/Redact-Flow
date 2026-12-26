@@ -8,7 +8,7 @@ WORKDIR /app
 COPY package*.json ./
 
 # Install frontend dependencies
-RUN npm install
+RUN npm ci --no-audit --no-fund
 
 # Copy the rest of the application code
 COPY . .
