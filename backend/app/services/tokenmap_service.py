@@ -54,7 +54,6 @@ class TokenMapService:
         expired_ids = [uid for uid, data in self.token_maps.items() if data.is_expired()]
         for uid in expired_ids:
             del self.token_maps[uid]
-            logger.info(f"Cleaned up expired token map: {uid}")
         
         # Reschedule the cleanup task
         self._start_cleanup_task()
@@ -72,7 +71,7 @@ class TokenMapService:
         """
         token_map_id = uuid4()
         self.token_maps[token_map_id] = TokenMapData(mappings, original_text, tokens_info_raw, self.ttl_seconds)
-        logger.info(f"Created token map {token_map_id} with {len(mappings)} entries.")
+        logger.info(f"Created token map with {len(mappings)} entries.")
         return token_map_id
 
     def get_token_map(self, token_map_id: UUID) -> Optional[Dict[str, Dict]]:
@@ -89,10 +88,10 @@ class TokenMapService:
         if token_map_data:
             if token_map_data.is_expired():
                 self.delete_token_map(token_map_id)  # Clean up expired map immediately
-                logger.warning(f"Attempted to retrieve expired token map: {token_map_id}")
+                logger.warning("Attempted to retrieve expired token map")
                 return None
             return token_map_data.mappings
-        logger.warning(f"Token map {token_map_id} not found.")
+        logger.warning("Token map not found.")
         return None
 
     def update_token_map(self, token_map_id: UUID, updates: List[TokenUpdate]) -> bool:
@@ -108,17 +107,17 @@ class TokenMapService:
         """
         token_map_data = self.token_maps.get(token_map_id)
         if not token_map_data or token_map_data.is_expired():
-            logger.warning(f"Cannot update: Token map {token_map_id} not found or expired.")
+            logger.warning("Cannot update: Token map not found or expired.")
             return False
 
         for update in updates:
             if update.token in token_map_data.mappings:
                 token_map_data.mappings[update.token]["original_value"] = update.original_value
                 token_map_data.mappings[update.token]["entity_type"] = update.entity_type
-                logger.debug(f"Updated token {update.token} in map {token_map_id}.")
+                logger.debug("Updated token.")
             else:
-                logger.warning(f"Token {update.token} not found in map {token_map_id} during update.")
-        logger.info(f"Token map {token_map_id} updated with {len(updates)} changes.")
+                logger.warning("Token not found during update.")
+        logger.info(f"Token map updated with {len(updates)} changes.")
         return True
 
     def delete_token_map(self, token_map_id: UUID) -> bool:
@@ -133,9 +132,9 @@ class TokenMapService:
         """
         if token_map_id in self.token_maps:
             del self.token_maps[token_map_id]
-            logger.info(f"Deleted token map: {token_map_id}")
+            logger.info("Deleted token map.")
             return True
-        logger.warning(f"Attempted to delete non-existent token map: {token_map_id}")
+        logger.warning("Attempted to delete non-existent token map")
         return False
 
     def get_token_map_entry(self, token_map_id: UUID) -> Optional[TokenMapData]:
@@ -146,10 +145,10 @@ class TokenMapService:
         if token_map_data:
             if token_map_data.is_expired():
                 self.delete_token_map(token_map_id)
-                logger.warning(f"Attempted to retrieve expired token map entry: {token_map_id}")
+                logger.warning("Attempted to retrieve expired token map entry")
                 return None
             return token_map_data
-        logger.warning(f"Token map entry {token_map_id} not found.")
+        logger.warning("Token map entry not found.")
         return None
 
     def update_token_map_entry_after_manual_tokenization(
@@ -166,7 +165,7 @@ class TokenMapService:
         """
         token_map_data = self.token_maps.get(token_map_id)
         if not token_map_data or token_map_data.is_expired():
-            logger.warning(f"Cannot update after manual tokenization: Token map {token_map_id} not found or expired.")
+            logger.warning("Cannot update after manual tokenization: Token map not found or expired.")
             return False
 
         token_map_data.mappings = token_mapping
@@ -174,5 +173,5 @@ class TokenMapService:
         # Extend expiry time as the map has been actively used/modified
         token_map_data.created_at = time.time()
         token_map_data.expires_at = token_map_data.created_at + self.ttl_seconds
-        logger.info(f"Token map {token_map_id} updated after manual tokenization.")
+        logger.info("Token map updated after manual tokenization.")
         return True

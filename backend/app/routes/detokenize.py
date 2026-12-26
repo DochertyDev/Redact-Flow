@@ -27,7 +27,6 @@ async def detokenize_text_endpoint(request: Request, detokenize_request: Detoken
             error_response = ErrorResponse(
                 code="TOKEN_MAP_NOT_FOUND",
                 message="Token map not found or expired.",
-                details={"token_map_id": str(detokenize_request.token_map_id)},
             ).model_dump()
             return JSONResponse(content=error_response, status_code=status.HTTP_404_NOT_FOUND)
 
@@ -41,18 +40,17 @@ async def detokenize_text_endpoint(request: Request, detokenize_request: Detoken
             detokenized_text = detokenized_text.replace(token, original_value)
 
         processing_time_ms = (time.time() - start_time) * 1000
-        logger.info(f"Detokenization complete in {processing_time_ms:.2f}ms for token_map_id: {detokenize_request.token_map_id}")
+        logger.info(f"Detokenization complete in {processing_time_ms:.2f}ms")
 
         return DetokenizeResponse(
             detokenized_text=detokenized_text,
             processing_time_ms=processing_time_ms,
         )
 
-    except Exception as e:
-        logger.exception("Detokenization failed.")
+    except Exception:
+        logger.error("Detokenization failed.")
         error_response = ErrorResponse(
             code="DETOKENIZATION_ERROR",
             message="Failed to detokenize text.",
-            details={"error": str(e)},
         ).model_dump()
         return JSONResponse(content=error_response, status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)

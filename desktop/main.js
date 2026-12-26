@@ -24,7 +24,7 @@ function startBackend() {
   return new Promise((resolve, reject) => {
     const backendExe = getBackendPath();
     
-    console.log('Starting backend from:', backendExe);
+    console.log('Starting backend...');
     
     if (!fs.existsSync(backendExe)) {
       reject(new Error(`Backend executable not found at: ${backendExe}`));
@@ -43,7 +43,6 @@ function startBackend() {
 
     const handleStreamData = (data) => {
       const message = data.toString();
-      console.log(`Backend output: ${message}`);
 
       // Check if backend has started
       if (message.includes('Uvicorn running on')) {
@@ -132,8 +131,8 @@ app.whenReady().then(async () => {
       mainWindow.webContents.send('backend-port', backendPort);
     });
     
-  } catch (error) {
-    console.error('Failed to start backend:', error);
+  } catch {
+    console.error('Failed to start backend.');
     app.quit();
   }
 });

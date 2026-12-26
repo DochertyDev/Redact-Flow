@@ -56,8 +56,8 @@ class PresidioService:
         # Initialize the AnalyzerEngine with our custom registry
         try:
             self.analyzer = AnalyzerEngine(registry=registry, supported_languages=["en"])
-        except Exception as e:
-            logger.error(f"Error initializing Presidio AnalyzerEngine: {e}")
+        except Exception:
+            logger.error("Error initializing Presidio AnalyzerEngine")
             raise # Re-raise to ensure startup failure is propagated
 
         self.anonymizer = AnonymizerEngine()
@@ -91,7 +91,7 @@ class PresidioService:
             else:
                 # Overlap detected. The list is sorted by score, so the `last_result`
                 # which came first at this position, is the one to keep.
-                logger.debug(f"Conflict detected. Ignoring '{result.entity_type}' which overlaps with '{last_result.entity_type}'.")
+                logger.debug("Ignoring overlapping entity.")
         
         return filtered_results
 
@@ -116,11 +116,9 @@ class PresidioService:
             
             return final_results
 
-        except Exception as e:
-            logger.error(f"An error occurred during text analysis: {e}")
-            # Return an empty list or re-raise, depending on desired failure behavior.
-            # For service stability, returning an empty list is safer.
-            return []
+        except Exception:
+            logger.error("An error occurred during text analysis")
+            raise
 
     def filter_results_by_token(self, original_text: str, existing_results: List[Dict], token_to_remove: str, token_mapping: Dict[str, Dict]) -> List[RecognizerResult]:
         """
@@ -137,7 +135,7 @@ class PresidioService:
             List[RecognizerResult]: Filtered list of recognizer results
         """
         if token_to_remove not in token_mapping:
-            logger.warning(f"Token {token_to_remove} not found in token mapping.")
+            logger.warning("Token not found in token mapping.")
             return [RecognizerResult(
                 entity_type=res_dict["entity_type"],
                 start=res_dict["start"],
@@ -153,7 +151,7 @@ class PresidioService:
             text_span = original_text[res_dict["start"]:res_dict["end"]]
             # Skip the result that matches the original value of the token we're reverting
             if text_span == original_value:
-                logger.debug(f"Filtering out result for token {token_to_remove} at position {res_dict['start']}-{res_dict['end']}")
+                logger.debug(f"Filtering out result for token at position {res_dict['start']}-{res_dict['end']}")
                 continue
             
             filtered_results.append(
@@ -165,7 +163,7 @@ class PresidioService:
                 )
             )
         
-        logger.info(f"Filtered results: removed token {token_to_remove}, {len(filtered_results)} results remaining.")
+        logger.info(f"Filtered results: {len(filtered_results)} results remaining.")
         return filtered_results
 
     def anonymize_text(self, text: str, analyzer_results: List[RecognizerResult]) -> Tuple[str, Dict[str, Dict], List[Dict]]:
@@ -238,7 +236,7 @@ class PresidioService:
             for res in sorted_results
         ]
 
-        logger.info(f"anonymize_text: tokens_info constructed: {tokens_info}") # <--- Add this line
+        logger.info("Anonymized %d occurrences.", len(tokens_info))
 
         return anonymized_text, token_mapping, tokens_info
 
@@ -277,10 +275,7 @@ class PresidioService:
         for existing_result in converted_existing_results:
             # Check for any overlap: two ranges overlap if start1 < end2 AND start2 < end1
             if manual_start < existing_result.end and existing_result.start < manual_end:
-                logger.warning(
-                    f"Cannot manually tokenize: selected text ({manual_start}-{manual_end}) "
-                    f"overlaps with existing {existing_result.entity_type} token ({existing_result.start}-{existing_result.end})"
-                )
+                logger.warning("Manual selection overlaps an existing token.")
                 raise ValueError(
                     f"Cannot tokenize text that overlaps with an existing token. "
                     f"The selected text overlaps with an existing {existing_result.entity_type} token. "
@@ -313,10 +308,7 @@ class PresidioService:
             for existing_result in converted_existing_results:
                 if index < existing_result.end and existing_result.start < end_index:
                     overlaps_with_existing = True
-                    logger.debug(
-                        f"Skipping occurrence at {index}-{end_index}: overlaps with existing "
-                        f"{existing_result.entity_type} token at {existing_result.start}-{existing_result.end}"
-                    )
+                    logger.debug("Skipping overlapping occurrence.")
                     break
             
             if not overlaps_with_existing:
@@ -337,7 +329,7 @@ class PresidioService:
         additional_occurrences = max(0, len(manual_results) - 1)
         
         logger.info(
-            f"Found {len(manual_results)} total non-overlapping occurrences of '{text_to_tokenize}' "
+            f"Found {len(manual_results)} total non-overlapping occurrences "
             f"({additional_occurrences} additional)"
         )
 

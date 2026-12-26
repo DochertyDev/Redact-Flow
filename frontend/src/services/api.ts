@@ -1,6 +1,6 @@
 import axios, { AxiosInstance, AxiosError } from 'axios';
 import { DetokenizeRequest, TokenUpdate, TokenUpdateRequest, PresidioConfig, BackendSanitizeResponse, BackendTokenInfo } from '../types';
-import { DetokenizeResponse, ErrorResponse, SanitizeResponse } from '../types';
+import { DetokenizeResponse, SanitizeResponse } from '../types';
 
 class ApiService {
   private api: AxiosInstance;
@@ -17,18 +17,13 @@ class ApiService {
       (response) => response,
       (error: AxiosError) => {
         if (error.response) {
-          // The request was made and the server responded with a status code
-          // that falls out of the range of 2xx
-          const errorData = error.response.data as ErrorResponse;
-          console.error('API Error:', errorData);
-          return Promise.reject(new Error(errorData.detail || 'An API error occurred.'));
+          // Never propagate response bodies or Axios errors containing request data.
+          return Promise.reject(new Error('An API error occurred.'));
         } else if (error.request) {
           // The request was made but no response was received
-          console.error('Network Error:', error.message);
           return Promise.reject(new Error('Network Error: Please check your internet connection.'));
         } else {
           // Something happened in setting up the request that triggered an Error
-          console.error('Request Error:', error.message);
           return Promise.reject(new Error('Request Error: Could not send request.'));
         }
       }

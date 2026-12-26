@@ -67,9 +67,10 @@ def setup_logging():
     log_level = os.getenv("LOG_LEVEL", "INFO").upper()
     logging.basicConfig(level=log_level, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
     logging.getLogger("uvicorn").setLevel(log_level)
-    logging.getLogger("uvicorn.access").setLevel(log_level)
-    logging.getLogger("presidio-analyzer").setLevel(log_level)
-    logging.getLogger("presidio-anonymizer").setLevel(log_level)
+    # Access records contain raw URLs. Presidio can emit document context,
+    # caller-supplied entity names and even rejected values at ERROR level.
+    for name in ("uvicorn.access", "presidio-analyzer", "presidio-anonymizer"):
+        logging.getLogger(name).disabled = True
 
     # Suppress some chatty loggers
     logging.getLogger("httpx").setLevel(logging.WARNING)
