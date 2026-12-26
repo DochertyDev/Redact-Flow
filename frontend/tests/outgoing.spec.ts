@@ -134,3 +134,26 @@ for (const stage of ['exports', 'exports/retained']) {
     }, storePath)).toEqual({ approved: null, prepared: null, exports: [], error: null });
   });
 }
+
+test('masking part of a reverted match leaves both visible fragments unresolved', async ({ page }) => {
+  await scan(page, 'pilot@example.com');
+  await page.getByRole('button', { name: '[EMAIL_ADDRESS_1]' }).click();
+  await page.getByLabel('Keep all listed text visible').check();
+  await button(page, 'Prepare export').click();
+  await approval(page).check();
+  await page.getByLabel('Original text', { exact: true }).locator('span').first().evaluate(span => {
+    const node = span.firstChild!;
+    window.getSelection()!.setBaseAndExtent(node, 6, node, 13);
+    span.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  const input = page.getByPlaceholder(/Entity Type/);
+  await input.fill('ID');
+  await input.press('Enter');
+  const review = page.getByRole('region', { name: 'Export review' });
+  await expect(review.getByRole('listitem')).toHaveText(['pilot@', '.com']);
+  await expect(approval(page)).not.toBeChecked();
+  await expect(button(page, 'Copy Sanitized Text')).toBeDisabled();
+  await page.getByLabel('Mask all highlighted matches').check();
+  await expect(button(page, 'Prepare export')).toBeDisabled();
+  await expect(review.getByText(/2 unresolved/)).toBeVisible();
+});

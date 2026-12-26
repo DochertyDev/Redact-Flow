@@ -279,6 +279,8 @@ test('a manual response cannot reuse a retired placeholder for a different value
   await page.getByText('[EMAIL_ADDRESS_1]', { exact: true }).first().click();
   const source = page.locator('.glass-panel.cursor-text');
   await expect(source.locator('.token-highlight')).toHaveCount(0);
+  await expect(button(page, 'Prepare export')).toBeDisabled();
+  await page.getByLabel('Keep all listed text visible').check();
   await prepare(page);
   await page.route('**/api/tokens/manual', async route => {
     const response = await route.fetch();
