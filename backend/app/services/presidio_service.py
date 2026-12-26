@@ -27,6 +27,23 @@ class PresidioService:
         registry.remove_recognizer("UsLicenseRecognizer")
         registry.remove_recognizer("UsPassportRecognizer")
 
+        # Presidio rejects sample and invalid SSNs. Mask explicitly labelled
+        # values by shape too, without treating them as verified identifiers.
+        labelled_ssn = Pattern(
+            name="Labelled hyphenated SSN",
+            regex=(
+                r"(?i)(?<=\b(?:ssn|social security number)"
+                r"(?:[ \t]+is[ \t]+|[ \t]*[:#][ \t]*|[ \t]+))"
+                r"[0-9]{3}-[0-9]{2}-[0-9]{4}\b"
+            ),
+            score=0.5,
+        )
+        registry.add_recognizer(PatternRecognizer(
+            supported_entity="US_SSN",
+            patterns=[labelled_ssn],
+            name="Labelled SSN Recognizer",
+        ))
+
         # Add a custom recognizer for 9-digit bank account numbers with a higher score.
         bank_acct_pattern = Pattern(name="Bank Account Pattern (9 digits)", regex=r"\b\d{9}\b", score=0.99) # Score increased
         custom_bank_acct_recognizer = PatternRecognizer(

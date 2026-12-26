@@ -56,7 +56,7 @@ export const StepNavigator: React.FC = () => {
             </ol>
     
             <Tooltip content="Next Step">
-              <Button onClick={goToNextStep} disabled={currentStep >= 3 || isForwardNavigationDisabled} small variant="secondary" className="!p-2">
+              <Button aria-label="Next Step" onClick={goToNextStep} disabled={currentStep >= 3 || isForwardNavigationDisabled} small variant="secondary" className="!p-2">
                 <ArrowRight size={20} />
               </Button>
             </Tooltip>
