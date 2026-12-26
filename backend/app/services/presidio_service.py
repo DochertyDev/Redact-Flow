@@ -104,6 +104,14 @@ class PresidioService:
             initial_results = self.analyzer.analyze(text=text, entities=entities, language='en')
             logger.debug(f"Analyzed text and found {len(initial_results)} initial entities.")
 
+            # Validate before merging so an overlap cannot hide a malformed span.
+            for result in initial_results:
+                if (
+                    type(result.start) is not int or type(result.end) is not int
+                    or not 0 <= result.start < result.end <= len(text)
+                ):
+                    raise ValueError("Invalid detector range.")
+
             # 2. Resolve conflicts to get a clean list
             final_results = self._resolve_conflicts(initial_results)
             logger.debug(f"After conflict resolution, {len(final_results)} entities remain.")
@@ -285,18 +293,20 @@ class PresidioService:
             if index == -1:
                 break
             
-            # Verify it's a complete match (not part of a larger word)
-            # Check if preceded by word boundary
-            if index > 0 and original_text[index - 1].isalnum():
-                search_start = index + 1
-                continue
-            
-            # Check if followed by word boundary
             end_index = index + len(text_to_tokenize)
-            if end_index < len(original_text) and original_text[end_index].isalnum():
+            # An earlier overlapping repeat must never displace the selected span.
+            if index < manual_start < end_index:
+                search_start = manual_start
+                continue
+
+            # Whole-word restrictions apply only to additional occurrences.
+            if index != manual_start and (
+                (index > 0 and original_text[index - 1].isalnum())
+                or (end_index < len(original_text) and original_text[end_index].isalnum())
+            ):
                 search_start = index + 1
                 continue
-            
+
             # Check if this occurrence overlaps with any existing token
             overlaps_with_existing = False
             for existing_result in converted_existing_results:

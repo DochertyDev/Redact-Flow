@@ -12,8 +12,8 @@ class TokenInfo(BaseModel):
     token: str = Field(..., description="The generated token string (e.g., [PERSON_1]).")
     original_value: str = Field(..., description="The original PII value before tokenization.") # <--- Add this
     entity_type: str = Field(..., description="The type of entity detected (e.g., PERSON, EMAIL_ADDRESS).")
-    start: int = Field(..., description="The start index of the original entity in the text.")
-    end: int = Field(..., description="The end index of the original entity in the text.")
+    start: int = Field(..., description="Inclusive start in Unicode code points from the beginning of the original text.")
+    end: int = Field(..., description="Exclusive end in Unicode code points from the beginning of the original text.")
     score: float = Field(..., description="The confidence score of the entity detection.")
 
 

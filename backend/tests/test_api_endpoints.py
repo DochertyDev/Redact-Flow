@@ -227,3 +227,83 @@ def test_labelled_ssn_overlapping_earlier_span(client, monkeypatch):
     token, = data["tokens"]
     assert (token["start"], token["end"]) == (text.index("SSN"), text.index("."))
     assert token["original_value"] == "SSN: 123-45-6789"
+
+
+def test_unicode_offsets_and_restore(client):
+    value = "A𐐀e\u0301🧭"
+    email = "demo@example.com"
+    text = f"🙂 {value} {email} x{value}🚀"
+    response = client.post("/api/sanitize", json={
+        "text": text, "presidio_config": {"entities": ["EMAIL_ADDRESS"]},
+    })
+    assert response.status_code == 200
+    data = response.json()
+    token, = data["tokens"]
+    assert text[token["start"]:token["end"]] == email
+    map_id = data["token_map_id"]
+    start = text.rindex(value)
+    response = client.post("/api/tokens/manual", json={
+        "token_map_id": map_id, "entity_type": "ID", "text_to_tokenize": value,
+        "start": start, "end": start + len(value),
+    })
+    assert response.status_code == 200
+    manual = response.json()
+    assert manual["sanitized_text"] == "🙂 [ID_1] [EMAIL_ADDRESS_1] x[ID_1]🚀"
+    assert [text[t["start"]:t["end"]] for t in manual["tokens"]] == [value, email, value]
+    restored = client.post("/api/detokenize", json={
+        "token_map_id": map_id, "text": manual["sanitized_text"],
+    })
+    assert restored.json()["detokenized_text"] == text
+    reverted = client.post("/api/tokens/revert", json={
+        "token_map_id": map_id, "token": "[ID_1]",
+    })
+    assert reverted.json()["sanitized_text"] == data["sanitized_text"]
+    assert reverted.json()["tokens"] == data["tokens"]
+
+
+def test_invalid_manual_offsets_do_not_redact_another_occurrence(client):
+    text = "🙂 ID ID"
+    data = client.post("/api/sanitize", json={
+        "text": text, "presidio_config": {"entities": ["EMAIL_ADDRESS"]},
+    }).json()
+    payload = {"token_map_id": data["token_map_id"], "entity_type": "ID", "text_to_tokenize": "ID"}
+    for start, end in [(3, 5), (5, 8), (2, 2), (4, 2), (-1, 2), ("2", 4)]:
+        response = client.post("/api/tokens/manual", json={**payload, "start": start, "end": end})
+        assert response.status_code in (400, 422)
+    valid = client.post("/api/tokens/manual", json={**payload, "start": 5, "end": 7})
+    assert valid.json()["sanitized_text"] == "🙂 [ID_1] [ID_1]"
+
+
+def test_selected_emoji_pair_takes_priority_over_earlier_repeat(client):
+    data = client.post("/api/sanitize", json={
+        "text": "🙂🙂🙂", "presidio_config": {"entities": ["EMAIL_ADDRESS"]},
+    }).json()
+    manual = client.post("/api/tokens/manual", json={
+        "token_map_id": data["token_map_id"], "entity_type": "ID",
+        "text_to_tokenize": "🙂🙂", "start": 1, "end": 3,
+    })
+    assert manual.json()["sanitized_text"] == "🙂[ID_1]"
+
+
+def test_overlapping_unicode_spans_cover_the_union(client, monkeypatch):
+    text = "🙂<a𐐀e\u0301🧭b>🚀"
+    spans = [RecognizerResult("B", 4, 8, .9), RecognizerResult("A", 2, 6, .9)]
+    monkeypatch.setattr(app.state.presidio_service.analyzer, "analyze", lambda **kwargs: spans)
+    result = client.post("/api/sanitize", json={"text": text}).json()
+    assert result["sanitized_text"] == "🙂<[A_1]>🚀"
+    token, = result["tokens"]
+    assert (token["start"], token["end"], token["original_value"]) == (2, 8, "a𐐀e\u0301🧭b")
+    restored = client.post("/api/detokenize", json={
+        "token_map_id": result["token_map_id"], "text": result["sanitized_text"],
+    })
+    assert restored.json()["detokenized_text"] == text
+
+
+@pytest.mark.parametrize("start,end", [(-1, 3), (2, 2), (3, 1), (1, 5)])
+def test_invalid_detector_range_fails_before_union(client, monkeypatch, start, end):
+    spans = [RecognizerResult("A", 0, 4, .9), RecognizerResult("B", start, end, .5)]
+    monkeypatch.setattr(app.state.presidio_service.analyzer, "analyze", lambda **kwargs: spans)
+    response = client.post("/api/sanitize", json={"text": "🙂abc"})
+    assert response.status_code == 500
+    assert response.json()["code"] == "SANITIZATION_ERROR"
+    assert "🙂abc" not in response.text

@@ -1,6 +1,48 @@
 import axios, { AxiosInstance, AxiosError } from 'axios';
-import { DetokenizeRequest, TokenUpdate, TokenUpdateRequest, PresidioConfig, BackendSanitizeResponse, BackendTokenInfo } from '../types';
+import { DetokenizeRequest, TokenUpdate, TokenUpdateRequest, PresidioConfig, BackendSanitizeResponse } from '../types';
 import { DetokenizeResponse, SanitizeResponse } from '../types';
+
+// All ranges are half-open on the unmodified original document. Python and
+// the wire count Unicode code points. DOM ranges and JS slices count UTF-16 units.
+function utf16Boundaries(text: string): number[] {
+  const boundaries = [0];
+  let offset = 0;
+  for (const point of text) {
+    offset += point.length;
+    boundaries.push(offset);
+  }
+  return boundaries;
+}
+
+function toReviewResponse(
+  data: BackendSanitizeResponse,
+  text: string,
+  boundaries = utf16Boundaries(text)
+): SanitizeResponse {
+  const tokens = data.tokens.map(token => {
+    const start = boundaries[token.start];
+    const end = boundaries[token.end];
+    if (!Number.isInteger(token.start) || !Number.isInteger(token.end) ||
+        start === undefined || end === undefined || start >= end ||
+        text.slice(start, end) !== token.original_value) {
+      throw new Error('Invalid token range in response.');
+    }
+    return {
+      token: token.token,
+      originalValue: token.original_value,
+      entityType: token.entity_type,
+      start,
+      end,
+      score: token.score,
+    };
+  });
+  return {
+    sanitized_text: data.sanitized_text,
+    token_map_id: data.token_map_id,
+    tokens,
+    processing_time_ms: data.processing_time_ms,
+  };
+}
 
 class ApiService {
   private api: AxiosInstance;
@@ -36,23 +78,7 @@ class ApiService {
 
   public async sanitize(text: string, config?: PresidioConfig): Promise<SanitizeResponse> {
     const response = await this.api.post<BackendSanitizeResponse>('/sanitize', { text, presidio_config: config });
-    
-    // Transform snake_case backend response to camelCase frontend format
-    const transformedTokens = response.data.tokens.map((token: BackendTokenInfo) => ({
-      token: token.token,
-      originalValue: token.original_value,
-      entityType: token.entity_type,
-      start: token.start,
-      end: token.end,
-      score: token.score,
-    }));
-    
-    return {
-      sanitized_text: response.data.sanitized_text,
-      token_map_id: response.data.token_map_id,
-      tokens: transformedTokens,
-      processing_time_ms: response.data.processing_time_ms,
-    };
+    return toReviewResponse(response.data, text);
   }
 
   public async detokenize(tokenMapId: string, llm_output: string): Promise<DetokenizeResponse> {
@@ -80,56 +106,32 @@ class ApiService {
     textToTokenize: string,
     entityType: string,
     start: number,
-    end: number
+    end: number,
+    originalText: string
   ): Promise<SanitizeResponse> {
+    const boundaries = utf16Boundaries(originalText);
+    // A UTF-16 index inside a surrogate pair has no code point boundary.
+    const pointStart = boundaries.indexOf(start);
+    const pointEnd = boundaries.indexOf(end);
+    if (pointStart < 0 || pointEnd <= pointStart || originalText.slice(start, end) !== textToTokenize) {
+      throw new Error('Invalid text selection.');
+    }
     const response = await this.api.post<BackendSanitizeResponse>('/tokens/manual', {
       token_map_id: tokenMapId,
       text_to_tokenize: textToTokenize,
       entity_type: entityType,
-      start: start,
-      end: end,
+      start: pointStart,
+      end: pointEnd,
     });
-    
-    // Transform snake_case backend response to camelCase frontend format
-    const transformedTokens = response.data.tokens.map((token: BackendTokenInfo) => ({
-      token: token.token,
-      originalValue: token.original_value,
-      entityType: token.entity_type,
-      start: token.start,
-      end: token.end,
-      score: token.score,
-    }));
-    
-    return {
-      sanitized_text: response.data.sanitized_text,
-      token_map_id: response.data.token_map_id,
-      tokens: transformedTokens,
-      processing_time_ms: response.data.processing_time_ms,
-    };
+    return toReviewResponse(response.data, originalText, boundaries);
   }
 
-  public async revertToken(tokenMapId: string, token: string): Promise<SanitizeResponse> {
+  public async revertToken(tokenMapId: string, token: string, originalText: string): Promise<SanitizeResponse> {
     const response = await this.api.post<BackendSanitizeResponse>('/tokens/revert', {
       token_map_id: tokenMapId,
       token: token,
     });
-    
-    // Transform snake_case backend response to camelCase frontend format
-    const transformedTokens = response.data.tokens.map((token: BackendTokenInfo) => ({
-      token: token.token,
-      originalValue: token.original_value,
-      entityType: token.entity_type,
-      start: token.start,
-      end: token.end,
-      score: token.score,
-    }));
-    
-    return {
-      sanitized_text: response.data.sanitized_text,
-      token_map_id: response.data.token_map_id,
-      tokens: transformedTokens,
-      processing_time_ms: response.data.processing_time_ms,
-    };
+    return toReviewResponse(response.data, originalText);
   }
 }
 

@@ -91,6 +91,19 @@ async def manual_tokenization_endpoint(request: Request, manual_token_request: M
         original_text = token_map_entry.original_text
         existing_results = token_map_entry.tokens_info_raw # This is a list of RecognizerResult objects
 
+        start, end = manual_token_request.start, manual_token_request.end
+        if (
+            not 0 <= start < end <= len(original_text)
+            or original_text[start:end] != manual_token_request.text_to_tokenize
+        ):
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content=ErrorResponse(
+                    code="INVALID_TOKEN_RANGE",
+                    message="Selection does not match the original document.",
+                ).model_dump(),
+            )
+
         # 2. Integrate the manual token and find all occurrences
         updated_results, additional_occurrences = presidio_service.integrate_manual_token(
             original_text,
