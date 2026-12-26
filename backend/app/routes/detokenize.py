@@ -1,55 +1,66 @@
-import logging
 import time
 
-from fastapi import APIRouter, Request, status
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from app.models.requests import DetokenizeRequest
+from app.models.requests import DetokenizeRequest, ExportRequest, TokenMapRequest
 from app.models.responses import DetokenizeResponse, ErrorResponse
-from app.services.presidio_service import PLACEHOLDER
+from app.services.exports import InvalidReply, ExportTooLarge
+from app.services.tokenmap_service import EditConflict, ExportUnavailable, MAX_EXPORTS
 
 router = APIRouter()
-logger = logging.getLogger(__name__)
 
 
-@router.post("/detokenize", response_model=DetokenizeResponse, status_code=status.HTTP_200_OK, summary="Detokenize text using a stored token map")
-async def detokenize_text_endpoint(request: Request, detokenize_request: DetokenizeRequest):
-    """
-    Receives text containing tokens and a token_map_id, then replaces the tokens
-    with their original PII values from the stored token map.
-    """
-    start_time = time.time()
-    token_map_service = request.app.state.token_map_service
+def error(status, code, message):
+    return JSONResponse(status_code=status, content=ErrorResponse(code=code, message=message).model_dump())
 
+
+def retained_namespaces(request: Request, body: TokenMapRequest):
+    entry = request.app.state.token_map_service.get_token_map_entry(body.token_map_id)
+    if entry is None:
+        raise ExportUnavailable
+    return [item.namespace for item in entry.exports]
+
+
+@router.post("/exports/retained")
+async def retained(request: Request, body: TokenMapRequest):
+    """Read public identifiers without publishing, returning bindings or renewing TTL."""
     try:
-        token_map = token_map_service.get_token_map(detokenize_request.token_map_id)
+        return retained_namespaces(request, body)
+    except ExportUnavailable:
+        return error(404, "TOKEN_MAP_NOT_FOUND", "Session unavailable.")
 
-        if token_map is None:
-            error_response = ErrorResponse(
-                code="TOKEN_MAP_NOT_FOUND",
-                message="Token map not found or expired.",
-            ).model_dump()
-            return JSONResponse(content=error_response, status_code=status.HTTP_404_NOT_FOUND)
 
-        # Scan only the reply. Never interpret a restored original as another token.
-        def restore(match):
-            binding = token_map.get(match.group())
-            return binding["original_value"] if binding else match.group()
-
-        detokenized_text = PLACEHOLDER.sub(restore, detokenize_request.text)
-
-        processing_time_ms = (time.time() - start_time) * 1000
-        logger.info(f"Detokenization complete in {processing_time_ms:.2f}ms")
-
-        return DetokenizeResponse(
-            detokenized_text=detokenized_text,
-            processing_time_ms=processing_time_ms,
-        )
-
+@router.post("/exports")
+async def issue(request: Request, body: ExportRequest):
+    try:
+        snapshot = request.app.state.token_map_service.issue_export(body.token_map_id, body.revision)
+        return {"namespace": snapshot.namespace, "revision": snapshot.revision,
+                "payload": snapshot.payload, "limit": MAX_EXPORTS,
+                "retained": retained_namespaces(request, body)}
+    except ExportUnavailable:
+        return error(404, "TOKEN_MAP_NOT_FOUND", "Session unavailable.")
+    except ExportTooLarge:
+        return error(413, "EXPORT_TOO_LARGE", "Export exceeds the reply limit.")
+    except EditConflict:
+        return error(409, "TOKEN_EDIT_CONFLICT", "Review changed.")
     except Exception:
-        logger.error("Detokenization failed.")
-        error_response = ErrorResponse(
-            code="DETOKENIZATION_ERROR",
-            message="Failed to detokenize text.",
-        ).model_dump()
-        return JSONResponse(content=error_response, status_code=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return error(500, "EXPORT_ERROR", "Failed to prepare export.")
+
+
+@router.post("/detokenize", response_model=DetokenizeResponse)
+async def restore(request: Request, body: DetokenizeRequest):
+    start = time.monotonic()
+    service = request.app.state.token_map_service
+    try:
+        result = service.restore_export(body.token_map_id, body.namespace, body.text)
+        return DetokenizeResponse(detokenized_text=result.text, replacements=result.replacements,
+                                  processing_time_ms=(time.monotonic() - start) * 1000)
+    except ExportUnavailable:
+        if service.get_token_map_entry(body.token_map_id) is None:
+            return error(404, "TOKEN_MAP_NOT_FOUND", "Session unavailable.")
+        return error(404, "EXPORT_UNAVAILABLE", "Export unavailable.")
+    except InvalidReply:
+        return error(409, "INVALID_REPLY", "Reply does not match this export.")
+    except Exception:
+        return error(500, "DETOKENIZATION_ERROR", "Failed to detokenize text.")

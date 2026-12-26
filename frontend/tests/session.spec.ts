@@ -1,14 +1,19 @@
+import { prepare, select } from './export';
 import { expect, test, type Page } from '@playwright/test';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const oldId = 'aaaaaaaa-0000-4000-8000-000000000001';
 const newId = 'bbbbbbbb-0000-4000-8000-000000000002';
 const scan = (id: string, text: string) => ({
-  token_map_id: id, sanitized_text: '[PERSON_1]', processing_time_ms: 1,
+  revision: 1, token_map_id: id, sanitized_text: '[PERSON_1]', processing_time_ms: 1,
   tokens: [{ token: '[PERSON_1]', original_value: text, start: 0, end: text.length, score: 1, entity_type: 'PERSON' }],
 });
 
 async function review(page: Page, text: string) {
+  const namespace = 'c'.repeat(32);
+  await page.route('**/api/exports', route => route.fulfill({ json: {
+    namespace, revision: 1, limit: 10, retained: [namespace], payload: '[RF:' + namespace + ':1]',
+  } }));
   await page.locator('input[type=file]').setInputFiles({
     name: 'same.txt', mimeType: 'text/plain', buffer: Buffer.from(text),
   });
@@ -30,6 +35,7 @@ async function switchWithPendingDelete(page: Page) {
   await review(page, 'old');
   await button(page, 'Previous Step').click();
   await review(page, 'new');
+  await prepare(page);
   await expect(button(page, 'Next Step')).toBeEnabled();
   return release.resolve;
 }
@@ -82,7 +88,9 @@ for (const operation of ['sanitize', 'tokens/revert', 'detokenize', 'duplicate I
     await review(page, 'old');
     if (path === 'tokens/revert') await page.getByText('[PERSON_1]', { exact: true }).first().click();
     if (path === 'detokenize') {
+      await prepare(page);
       await button(page, 'Next Step').click();
+      await select(page);
       await button(page, 'Switch to Paste Text').click();
       await page.locator('textarea').fill('old reply');
       await button(page, 'Detokenize').click();
@@ -100,7 +108,7 @@ for (const operation of ['sanitize', 'tokens/revert', 'detokenize', 'duplicate I
       else state.resetState();
       state.setCurrentDocument({ id: 'same.txt', filename: 'same.txt', mimeType: 'text/plain', text: 'new' });
       state.goToNextStep();
-      state.completeReview({ token_map_id: newId, sanitized_text: 'new', tokens: [] });
+      state.completeReview({ revision: 1, token_map_id: newId, sanitized_text: 'new', tokens: [] });
       state.beginRequest('new pending');
     }, { storePath, newId });
     const finished = page.waitForEvent('requestfinished', r => r.url().endsWith('/' + path));
@@ -142,8 +150,9 @@ for (const view of ['Sanitized', 'Detokenized']) {
     test(`${view} copy ${outcome} survives a previous map's deletion failure`, async ({ page }) => {
       const release = await switchWithPendingDelete(page);
       if (view === 'Detokenized') {
-        await page.route('**/api/detokenize', route => route.fulfill({ json: { detokenized_text: 'new' } }));
+        await page.route('**/api/detokenize', route => route.fulfill({ json: { replacements: 1, detokenized_text: 'new' } }));
         await button(page, 'Next Step').click();
+        await select(page);
         await button(page, 'Switch to Paste Text').click();
         await page.locator('textarea').fill('[PERSON_1]');
         await button(page, 'Detokenize').click();

@@ -54,6 +54,7 @@ export interface BackendTokenInfo {
 }
 
 export interface BackendSanitizeResponse {
+  revision: number;
   sanitized_text: string;
   token_map_id: string;
   tokens: BackendTokenInfo[];
@@ -69,6 +70,7 @@ export interface SanitizeRequest {
 }
 
 export interface SanitizeResponse {
+  revision: number;
   sanitized_text: string;
   token_map_id: string;
   tokens: TokenInfo[];
@@ -76,12 +78,22 @@ export interface SanitizeResponse {
   additional_occurrences?: number; // Number of additional occurrences found during manual tokenization
 }
 
+export interface PreparedExport {
+  revision: number;
+  namespace: string;
+  payload: string;
+  limit: number;
+  retained: string[];
+}
+
 export interface DetokenizeRequest {
+  namespace: string;
   token_map_id: string;
   text: string;
 }
 
 export interface DetokenizeResponse {
+  replacements: number;
   detokenized_text: string;
 }
 
@@ -98,6 +110,9 @@ export interface ErrorResponse {
 
 export type AppState = {
   currentDocument: Document | null;
+  revision: number;
+  prepared: PreparedExport | null;
+  exports: Pick<PreparedExport, 'namespace' | 'revision'>[];
   sanitizedText: string;
   tokenMapId: string;
   tokens: TokenInfo[];

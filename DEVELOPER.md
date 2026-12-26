@@ -88,6 +88,7 @@ The backend exposes the following RESTful API endpoints:
 
     ```json
     {
+      "revision": 1,
       "sanitized_text": "string",
       "token_map_id": "string" (UUID),
       "tokens": [
@@ -103,15 +104,20 @@ The backend exposes the following RESTful API endpoints:
     }
     ```
 
+### Prepare export
+
+Scan creates review revision 1. Every successful manual edit and revert increments it. The review field `sanitized_text` contains internal labels. To prepare an outgoing snapshot, post `token_map_id` and the displayed integer `revision` to `/api/exports`. A stale revision returns 409. Oversized payloads return 413. Success returns `namespace`, `revision`, `limit`, `retained` and `payload`. The UI intersects known exports with the retained namespace list. After a lost response, `POST /api/exports/retained` with `token_map_id` reads the same list without issuing another export or renewing expiry. If the check fails, the UI withdraws the outgoing preview and keeps earlier choices for explicit restoration attempts. Share only the payload. A new preparation always creates a new namespace. Copy and save reuse the same string. Future approval controls (#31) should gate that snapshot and clear approval on edits.
+
 ### Detokenize Text
 
 * **Endpoint:** `POST /api/detokenize`
-* **Description:** Replaces tokens in the provided text with their original PII values using a previously generated token map.
+* **Description:** Requires an explicit export selection in the same live map. Older clients must upgrade.
 * **Request Body (`application/json`):**
 
     ```json
     {
       "token_map_id": "string" (UUID),
+      "namespace": "32 lowercase hexadecimal characters",
       "text": "string"
     }
     ```
@@ -120,6 +126,7 @@ The backend exposes the following RESTful API endpoints:
 
     ```json
     {
+      "replacements": 1,
       "detokenized_text": "string",
       "processing_time_ms": 0.0
     }
@@ -131,7 +138,7 @@ Each live map keeps one binding per exact source string, including retired place
 
 Revert removes all active occurrences of a placeholder. An unknown or already retired target returns HTTP 409. Successful manual edits and reverts renew the TTL. A stale concurrent write or an edit exceeding 2,000,000 code points of retired placeholders plus their values returns HTTP 409 without publishing changes or evicting history. Missing or expired maps return HTTP 404. Keep the original and check previous edits before starting over.
 
-Restore substitutes issued placeholders once, including those from older reviews, until deletion, expiry or process shutdown. Unknown strings are left in place. There is no export membership check or cross-session protection yet (issue #30).
+Each live map retains its last 10 preparations without extending expiry. Export order follows publication, including responses lost in transit. An unavailable selection returns 404. Each preparation independently numbers exact values within a random namespace. Reserved literal strings in untouched spans are encoded too. Restoration scans the original reply once. Unknown reserved strings or legacy placeholders return 409 without output. Plain text returns unchanged with zero replacements. The UI reports that nothing was restored. Missing and altered token reconciliation remains #19. A namespace establishes membership only. It cannot verify placement or intent.
 
 ### Confirm existing tokens (legacy)
 

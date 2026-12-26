@@ -15,13 +15,22 @@ class SanitizeRequest(BaseModel):
     )
 
 
+class TokenMapRequest(BaseModel):
+    token_map_id: UUID
+
+
+class ExportRequest(TokenMapRequest):
+    revision: int = Field(..., strict=True, ge=1)
+
+
 class DetokenizeRequest(BaseModel):
     """
     Request model for detokenizing text.
     """
 
     token_map_id: UUID = Field(..., description="The ID of the token map to use for detokenization.")
-    text: str = Field(..., min_length=1, description="The text containing tokens to be detokenized.")
+    namespace: str = Field(..., pattern=r"^[0-9a-f]{32}$")
+    text: str = Field(..., min_length=1, max_length=3_000_000, description="The text containing tokens to be detokenized.")
 
 
 class TokenUpdate(BaseModel):

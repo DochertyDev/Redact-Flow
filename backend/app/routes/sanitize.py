@@ -44,7 +44,7 @@ async def sanitize_text_endpoint(request: Request, sanitize_request: SanitizeReq
         logger.info(f"Sanitization complete in {processing_time_ms:.2f}ms")
 
         return SanitizeResponse(
-            sanitized_text=sanitized_text,
+            revision=1, sanitized_text=sanitized_text,
             token_map_id=token_map_id,
             tokens=tokens_info,
             processing_time_ms=processing_time_ms,

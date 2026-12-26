@@ -13,7 +13,7 @@ const server = createServer(async (request, response) => {
   for await (const chunk of request) body += chunk;
   requests.push(JSON.parse(body));
   response.setHeader('Content-Type', 'application/json');
-  response.end(JSON.stringify({ tokens, token_map_id: mapId, sanitized_text: sanitized, processing_time_ms: 1 }));
+  response.end(JSON.stringify({ revision: 1, tokens, token_map_id: mapId, sanitized_text: sanitized, processing_time_ms: 1 }));
 });
 
 test.beforeAll(async () => {

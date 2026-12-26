@@ -1,10 +1,12 @@
 import { apiService, SessionExpired } from '../services/api';
 import { create } from 'zustand';
-import { AppState, Document, SanitizeResponse, PopupState } from '../types/index.ts';
+import { AppState, PreparedExport, Document, SanitizeResponse, PopupState } from '../types/index.ts';
 
 interface AppStore extends AppState {
   cleanupWarning: boolean;
   dismissCleanupWarning: () => void;
+  retainExports: (namespaces: string[] | null) => void;
+  publishExport: (snapshot: PreparedExport) => void;
   issued: ReadonlyMap<string, string>;
   setCurrentDocument: (doc: Document | null) => void;
   completeReview: (response: SanitizeResponse) => void;
@@ -34,6 +36,9 @@ const idle = { activeCopy: null, activeRequest: null, isLoading: false, revertin
 const initialState = {
   ...idle,
   currentDocument: null,
+  revision: 0,
+  exports: [],
+  prepared: null,
   sanitizedText: '',
   tokenMapId: '',
   issued: new Map<string, string>(),
@@ -51,7 +56,7 @@ export function canAdvance(state: AppState) {
   if (state.isLoading || state.revertingToken || state.popupState) return false;
   switch (state.currentStep) {
     case 1: return !!state.currentDocument;
-    case 2: return !!state.sanitizedText && !!state.tokenMapId;
+    case 2: return !!state.exports.length && !!state.sanitizedText && !!state.tokenMapId;
     case 3: return !!state.detokenizedText;
     default: return false;
   }
@@ -63,7 +68,22 @@ export const useAppStore = create<AppStore>((set, get) => ({
   cleanupWarning: false,
   dismissCleanupWarning: () => set({ cleanupWarning: false }),
   setCurrentDocument: (doc) => set({ ...initialState, currentDocument: doc }),
+  // Never import unseen preparations. If the check also failed, keep known
+  // choices for explicit restore attempts but withdraw the unverified preview.
+  retainExports: (namespaces) => set(state => ({
+    exports: namespaces ? state.exports.filter(item => namespaces.includes(item.namespace)) : state.exports,
+    prepared: state.prepared && namespaces?.includes(state.prepared.namespace) ? state.prepared : null,
+  })),
+  publishExport: (prepared) => set(state => {
+    const { namespace, revision, retained } = prepared;
+    if (state.revision !== revision || state.exports.some(item => item.namespace === namespace)) {
+      throw new Error('Unexpected export.');
+    }
+    const known = state.exports.filter(item => retained.includes(item.namespace));
+    return { prepared, exports: [...known, { namespace, revision }] };
+  }),
   completeReview: (response) => set(state => {
+    if (response.revision !== state.revision + 1) throw new Error('Unexpected revision.');
     // Retired bindings remain valid for older replies. Check both directions
     // before publishing a review and discard history on session reset.
     const issued = new Map(state.issued);
@@ -80,6 +100,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
     return {
       ...idle,
       issued,
+      revision: response.revision,
+      prepared: null,
       sanitizedText: response.sanitized_text,
       tokenMapId: response.token_map_id,
       tokens: response.tokens,
@@ -140,7 +162,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (currentStep === 2) {
       set(initialState);
     } else if (currentStep > 2) {
-      set({ activeCopy: null, currentStep: currentStep - 1, error: null, popupState: null, selectionRange: null });
+      set({ activeCopy: null, detokenizedText: '', currentStep: currentStep - 1, error: null, popupState: null, selectionRange: null });
     }
   },
 }));

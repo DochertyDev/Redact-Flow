@@ -63,7 +63,7 @@ function App() {
         <ol className="text-gray-600 space-y-2 list-none">
           <li><span className="font-bold">1.</span> Click `Sanitize` to tokenize detected PII and review results in both panels.</li>
           <li><span className="font-bold">2.</span> To manually tokenize missed items: highlight text in the left panel, enter an entity description, and press `Enter`.</li>
-          <li><span className="font-bold">3.</span> Download the sanitized file, then continue with the green arrow.</li>
+          <li><span className="font-bold">3.</span> Prepare an export, copy or download it, then continue with the green arrow.</li>
         </ol>
       ),
     },
@@ -71,7 +71,7 @@ function App() {
       header: "Detokenize & Download",
       description: (
         <ol className="text-gray-600 space-y-2 list-none">
-          <li><span className="font-bold">1.</span> Upload the LLM output as a file or paste it directly.</li>
+          <li><span className="font-bold">1.</span> Choose the matching export. Upload the LLM output as a file or paste it directly.</li>
           <li><span className="font-bold">2.</span> Click `Detokenize` to restore original values and review the results.</li>
           <li><span className="font-bold">3.</span> Download the file.</li>
         </ol>

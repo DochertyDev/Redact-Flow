@@ -22,6 +22,7 @@ class SanitizeResponse(BaseModel):
     Response model for text sanitization.
     """
 
+    revision: int
     sanitized_text: str = Field(..., description="The text with PII replaced by tokens.")
     token_map_id: UUID = Field(..., description="The ID of the generated token map.")
     tokens: List[TokenInfo] = Field(..., description="List of detected tokens and their information.")
@@ -34,6 +35,7 @@ class DetokenizeResponse(BaseModel):
     Response model for text detokenization.
     """
 
+    replacements: int
     detokenized_text: str = Field(..., description="The text with tokens replaced by original PII.")
     processing_time_ms: float = Field(..., description="Time taken for detokenization in milliseconds.")
 

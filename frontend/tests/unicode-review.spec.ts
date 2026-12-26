@@ -1,3 +1,4 @@
+import { prepare, select } from './export';
 import { expect, test } from '@playwright/test';
 
 test('review, manually redact and revert across UTF-16 boundaries', async ({ page }) => {
@@ -56,11 +57,13 @@ test('an older reply restores after adding and retiring an earlier same-type mar
   await input.press('Enter');
   const reply = '🙂 [US_SSN_2] SSN: [US_SSN_1].';
   await expect(output).toHaveText(reply);
+  const payload = await prepare(page);
   await output.getByText('[US_SSN_2]', { exact: true }).click();
   await expect(output).toHaveText('🙂 🧭 SSN: [US_SSN_1].');
   await page.getByRole('button', { name: 'Next Step' }).click();
+  await select(page);
   await page.locator('input[type="file"]').setInputFiles({
-    name: 'reply.txt', mimeType: 'text/plain', buffer: Buffer.from(reply),
+    name: 'reply.txt', mimeType: 'text/plain', buffer: Buffer.from(payload),
   });
   await page.getByRole('button', { name: 'Detokenize', exact: true }).click();
   await expect(page.getByText(original, { exact: true })).toBeVisible();
