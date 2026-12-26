@@ -146,3 +146,39 @@ def test_delete_token_map(client):
     )
     assert response.status_code == 404
     assert response.json()["code"] == "TOKEN_MAP_NOT_FOUND"
+
+
+@pytest.mark.parametrize("label", ["SSN: ", "Social Security Number is "])
+def test_sanitize_labelled_ssn_round_trip(client, label):
+    # Presidio deliberately excludes this synthetic sequence from valid SSNs.
+    value = "123-45-6789"
+    text = f"{label}{value}."
+    response = client.post("/api/sanitize", json={"text": text})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["sanitized_text"] == f"{label}[US_SSN_1]."
+    token, = data["tokens"]
+    assert token["entity_type"] == "US_SSN"
+    assert token["token"] == "[US_SSN_1]"
+    assert text[token["start"]:token["end"]] == token["original_value"] == value
+
+    restored = client.post("/api/detokenize", json={
+        "token_map_id": data["token_map_id"], "text": data["sanitized_text"],
+    })
+    assert restored.status_code == 200
+    assert restored.json()["detokenized_text"] == text
+
+
+@pytest.mark.parametrize("text", [
+    "Order: 123-45-6789",
+    "SSN: 123-45-67890",
+    "SSN: 123-45-678",
+    "Order SSNish: 123-45-6789",
+])
+def test_ssn_fallback_requires_label_and_complete_shape(client, text):
+    response = client.post("/api/sanitize", json={
+        "text": text, "presidio_config": {"entities": ["US_SSN"]},
+    })
+    assert response.status_code == 200
+    assert response.json()["sanitized_text"] == text
+    assert response.json()["tokens"] == []

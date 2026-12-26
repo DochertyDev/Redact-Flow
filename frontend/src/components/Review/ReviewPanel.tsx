@@ -181,7 +181,7 @@ export const ReviewPanel: React.FC = () => {
       try {
         await navigator.clipboard.writeText(sanitizedText);
         setSuccessMessage('Sanitized text copied to clipboard!');
-      } catch (err) {
+      } catch {
         setError('Failed to copy text to clipboard.');
       }
     }
