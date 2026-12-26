@@ -50,14 +50,14 @@ RedactFlow
 
 ## 📄 Overview
 
-**Use synthetic examples while the privacy safeguards are under review.** Current logs can contain source text or original values. Analysis can fail and still show unchanged text as a result. See the [privacy checklist and verification limits](PRIVACY.md).
+**Use synthetic examples while the privacy safeguards are under review.** Detection can miss identifying details even when analysis succeeds. Older builds may have retained original values in logs. See the [privacy checklist and verification limits](PRIVACY.md).
 
 ### Features
 
 1. Paste plain text or select a `.txt` file. **Sanitize** sends its text to the configured backend for English detection with Microsoft Presidio.
 2. Compare the original and proposed redactions. Mark missed details manually and check the entire result. Repeated placeholders link mentions, and context can still identify people.
 3. Copy or download only what you intend to share. The download name includes the original filename. You decide whether to send anything to an external service.
-4. Paste or load the reply and choose **Detokenize**. Review the restored text before saving. This requires intact placeholders and the matching live map. Keep your original.
+4. Paste or load the reply and choose **Detokenize**. Changing or clearing a reply can leave the previous result available to copy or download. Run **Detokenize** again with the intended reply and verify the preview before exporting. This requires intact placeholders and the matching live map. Keep your original.
 
 ### Architecture and Data Flow
 
@@ -71,15 +71,15 @@ flowchart TD
         Map["Backend memory · source, spans and original values"]
         Out["Reviewed text with placeholders"]
         Restored["Restored text with sensitive values"]
-        Logs["Console or logs may contain originals"]
+        Diagnostics["Operational diagnostics"]
         UI -->|Source text and review edits| API
         API -->|Text, map ID, spans and values| UI
         API <-->|Create, edit or look up| Map
         UI --> Out
         UI -->|Reply text and map ID| API
         API --> Restored
-        UI -.-> Logs
-        API -.-> Logs
+        UI -.->|Startup status| Diagnostics
+        API -.->|Counts, timing and errors| Diagnostics
     end
     Out -->|User copies or downloads| OS["Clipboard or files"]
     OS -.->|User chooses to share| Provider["External provider"]
@@ -320,7 +320,7 @@ graph TD;
 - **Local processing depends on setup.** Obtain the software and model before working offline. Check the backend destination and listening interfaces. A hosted preview cannot establish offline operation. Use synthetic text there.
 - **Redaction is reversible and incomplete.** English detection can miss details or mark harmless text. Neither a blank findings list nor a successful export establishes anonymity.
 - **Maps are temporary.** The default lifetime is one hour. Manual additions and reverts can renew it. Expiry or backend restart prevents restoration with that map. There is no encrypted map backup in this workflow.
-- **Copies can outlive the session.** Logs, clipboard history, downloads and provider copies can persist. Closing the app does not guarantee secure erasure. See [what to check before relying on a build](PRIVACY.md).
+- **Copies can outlive the session.** Logs from older builds may still contain originals. Clipboard history, downloads and provider copies can persist. Closing the app does not guarantee secure erasure. See [what to check before relying on a build](PRIVACY.md).
 
 ## ❓ Troubleshooting
 
