@@ -6,12 +6,13 @@ import { highlightTokens } from '../src/utils/textHighlighter';
 
 const requests: unknown[] = [];
 let tokens: object[];
+let sanitized = '';
 const server = createServer(async (request, response) => {
   let body = '';
   for await (const chunk of request) body += chunk;
   requests.push(JSON.parse(body));
   response.setHeader('Content-Type', 'application/json');
-  response.end(JSON.stringify({ tokens, token_map_id: 'map', sanitized_text: '', processing_time_ms: 1 }));
+  response.end(JSON.stringify({ tokens, token_map_id: '00000000-0000-4000-8000-000000000001', sanitized_text: sanitized, processing_time_ms: 1 }));
 });
 
 test.beforeAll(async () => {
@@ -37,6 +38,7 @@ for (const value of ['A𐐀e\u0301🧭', 'café']) {
 
   test(`sanitize and revert highlight exact occurrences of ${value}`, async () => {
     tokens = spans;
+    sanitized = text.replaceAll(value, '[ID_1]');
     const result = await apiService.sanitize(text);
     const segments = highlightTokens(text, result.tokens);
     expect(segments.filter(s => s.isToken).map(s => s.text)).toEqual([value, value]);
@@ -46,6 +48,7 @@ for (const value of ['A𐐀e\u0301🧭', 'café']) {
 
   test(`manual selection of second ${value} uses code points on the wire`, async () => {
     tokens = spans;
+    sanitized = text.replaceAll(value, '[ID_1]');
     const result = await apiService.manualTokenize('map', value, 'ID', start, end, text);
     expect(requests).toEqual([{
       token_map_id: 'map', text_to_tokenize: value, entity_type: 'ID',

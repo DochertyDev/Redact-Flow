@@ -129,3 +129,34 @@ def test_lifespan_failure_hides_exception(monkeypatch):
             pytest.fail("Startup should have failed")
     assert MARKER not in str(error.value)
     assert error.value.__suppress_context__
+
+
+def test_analysis_limit_and_zero_findings(client, monkeypatch):
+    lengths = []
+
+    def detect(text, **kwargs):
+        lengths.append(len(text))
+        return []
+
+    monkeypatch.setattr(app.state.presidio_service.analyzer, "analyze", detect)
+    text = "a" * 999_999 + "🙂"
+    result = client.post("/api/sanitize", json={"text": text})
+    assert result.status_code == 200
+    assert result.json()["tokens"] == []
+    assert result.json()["sanitized_text"] == text
+    assert result.json()["token_map_id"]
+
+    rejected = client.post("/api/sanitize", json={"text": text + "x"})
+    assert rejected.status_code == 422
+    assert rejected.json()["code"] == "INVALID_REQUEST"
+    assert lengths == [1_000_000]
+
+
+def test_empty_mapping_is_not_an_expired_session(client):
+    result = client.post("/api/sanitize", json={"text": "hello there"}).json()
+    assert result["tokens"] == []
+    restored = client.post("/api/detokenize", json={
+        "token_map_id": result["token_map_id"], "text": "hello again",
+    })
+    assert restored.status_code == 200
+    assert restored.json()["detokenized_text"] == "hello again"

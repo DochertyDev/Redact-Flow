@@ -16,12 +16,16 @@ test('document and API responses stay out of the console', async ({ page }) => {
   await page.getByRole('button', { name: 'Proceed to Sanitization' }).click();
   const sanitize = page.getByRole('button', { name: 'Sanitize', exact: true });
   await page.route('**/api/sanitize', route => route.fulfill({
-    status: 500, json: { detail: 'synthetic-error-detail' },
+    status: 500, json: { code: 'SANITIZATION_ERROR', message: 'Failed to sanitize text.', details: { marker: 'synthetic-error-detail' } },
   }), { times: 1 });
   const failed = page.waitForResponse(response => response.status() === 500);
   await sanitize.click();
   await failed;
   await expect(sanitize).toBeEnabled();
+  await expect(page.getByRole('alert')).toContainText('Analysis failed');
+  if (process.env.RECOVERY_SCREENSHOT) {
+    await page.screenshot({ path: process.env.RECOVERY_SCREENSHOT });
+  }
   await expect(page.getByText('synthetic-error-detail')).toHaveCount(0);
   await sanitize.click();
   await expect(page.getByText('[EMAIL_ADDRESS_1]', { exact: true }).first()).toBeVisible();

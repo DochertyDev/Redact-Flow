@@ -12,6 +12,10 @@ interface FileUploadProps {
   onProceed: () => void;
 }
 
+// Match SanitizeRequest and spaCy's maximum in Unicode code points.
+const MAX_CHAR_LIMIT = 1_000_000;
+const limitError = 'Shorten the document to 1,000,000 characters or fewer and try again.';
+
 export const FileUpload: React.FC<FileUploadProps> = ({
   onFileSelect,
   onProceed,
@@ -21,9 +25,13 @@ export const FileUpload: React.FC<FileUploadProps> = ({
   const [pastedText, setPastedText] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [inputMode, setInputMode] = useState<'upload' | 'paste'>('upload');
-  const MAX_CHAR_LIMIT = 3000000;
+  const [reading, setReading] = useState(false);
+  const pastedLength = Array.from(pastedText).length;
 
   const onDrop = useCallback(async (acceptedFiles: File[], fileRejections: FileRejection[]) => {
+    onFileSelect(null);
+    setSelectedFile(null);
+    setFileContent(null);
     setError(null);
 
     if (fileRejections.length > 0) {
@@ -32,7 +40,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
       if (firstError.code === 'file-too-large') {
         setError('File exceeds the 5 MB size limit.');
       } else {
-        setError(firstError.message);
+        setError('Please choose one .txt file.');
       }
       return;
     }
@@ -50,9 +58,14 @@ export const FileUpload: React.FC<FileUploadProps> = ({
 
     // Clear pasted text when a file is uploaded
     setPastedText('');
-    setSelectedFile(file);
+    setReading(true);
     try {
       const content = await readTextFile(file);
+      if (!content.trim() || Array.from(content).length > MAX_CHAR_LIMIT) {
+        setError(content.trim() ? limitError : 'Choose a file containing text.');
+        return;
+      }
+      setSelectedFile(file);
       setFileContent(content);
       onFileSelect({
         id: file.name, // Using filename as a simple ID for now
@@ -60,15 +73,16 @@ export const FileUpload: React.FC<FileUploadProps> = ({
         text: content,
         mimeType: file.type,
       });
-    } catch (e: unknown) {
-      setError(`Failed to read file: ${e instanceof Error ? e.message : 'An unknown error occurred'}`);
-      setSelectedFile(null);
-      setFileContent(null);
+    } catch {
+      setError('Could not read this file. Choose another .txt file and try again.');
+    } finally {
+      setReading(false);
     }
   }, [onFileSelect]);
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
+    disabled: reading,
     accept: {
       'text/plain': ['.txt'],
     },
@@ -85,8 +99,10 @@ export const FileUpload: React.FC<FileUploadProps> = ({
 
   const handlePastedTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const text = e.target.value;
-    if (text.length > MAX_CHAR_LIMIT) {
-      setError(`Text exceeds maximum limit of ${MAX_CHAR_LIMIT.toLocaleString()} characters.`);
+    setPastedText(text);
+    if (text.length > MAX_CHAR_LIMIT && Array.from(text).length > MAX_CHAR_LIMIT) {
+      onFileSelect(null);
+      setError(limitError);
       return;
     }
     setError(null);
@@ -96,8 +112,6 @@ export const FileUpload: React.FC<FileUploadProps> = ({
       setSelectedFile(null);
       setFileContent(null);
     }
-    
-    setPastedText(text);
     
     if (text.trim()) {
       onFileSelect({
@@ -118,6 +132,8 @@ export const FileUpload: React.FC<FileUploadProps> = ({
   };
 
   const toggleInputMode = () => {
+    handleRemoveFile();
+    setPastedText('');
     setInputMode(inputMode === 'upload' ? 'paste' : 'upload');
     setError(null);
   };
@@ -126,7 +142,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
     <div className="animate-fade-in">
       <Card className="p-8 max-w-2xl mx-auto">
         <div className="flex justify-center mb-6">
-          <Button onClick={toggleInputMode} variant="secondary">
+          <Button disabled={reading} onClick={toggleInputMode} variant="secondary">
             {inputMode === 'upload' ? (
               <>
                 <Type className="mr-2" size={20} />
@@ -184,7 +200,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
             />
             <div className="flex items-center justify-between mt-4">
               <span className="text-sm text-gray-600">
-                {pastedText.length.toLocaleString()} / {MAX_CHAR_LIMIT.toLocaleString()} characters
+                {pastedLength.toLocaleString()} / {MAX_CHAR_LIMIT.toLocaleString()} characters
               </span>
               {pastedText && (
                 <Button variant="danger" onClick={handleClearPastedText} small>
@@ -196,7 +212,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
         )}
 
         {error && (
-          <div className="mt-4 text-red-600 flex items-center justify-center space-x-2 animate-fade-in">
+          <div role="alert" className="mt-4 text-red-600 flex items-center justify-center space-x-2 animate-fade-in">
             <XCircle size={20} />
             <span>{error}</span>
           </div>

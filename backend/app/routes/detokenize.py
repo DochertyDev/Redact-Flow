@@ -23,7 +23,7 @@ async def detokenize_text_endpoint(request: Request, detokenize_request: Detoken
     try:
         token_map = token_map_service.get_token_map(detokenize_request.token_map_id)
 
-        if not token_map:
+        if token_map is None:
             error_response = ErrorResponse(
                 code="TOKEN_MAP_NOT_FOUND",
                 message="Token map not found or expired.",

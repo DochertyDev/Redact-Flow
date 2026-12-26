@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useAppStore } from '../../store/useAppStore';
-import { apiService } from '../../services/api';
+import { apiService, recoveryMessage } from '../../services/api';
 import { Button } from './Button';
 
 export const ManualTokenizationPopup: React.FC = () => {
@@ -9,8 +9,8 @@ export const ManualTokenizationPopup: React.FC = () => {
     popupState,
     closePopup,
     tokenMapId,
-    setSanitizedText,
-    setTokens,
+    completeReview,
+    failReview,
     setLoading,
     setSuccessMessage,
     isLoading,
@@ -33,6 +33,7 @@ export const ManualTokenizationPopup: React.FC = () => {
   }, [popupState, manualEntityType, tokenMapId]);
 
   const handleManualTokenize = async () => {
+    if (isLoading) return;
     if (!currentDocument || !isFormValid()) {
       setLocalError('Missing data for manual tokenization.');
       return;
@@ -50,8 +51,7 @@ export const ManualTokenizationPopup: React.FC = () => {
         popupState!.end,
         currentDocument.text
       );
-      setSanitizedText(response.sanitized_text);
-      setTokens(response.tokens);
+      completeReview(response);
       
       // Show success message with additional occurrences info
       if (response.additional_occurrences !== undefined && response.additional_occurrences > 0) {
@@ -64,9 +64,7 @@ export const ManualTokenizationPopup: React.FC = () => {
       
       closePopup();
     } catch (err: unknown) {
-      const errorMessage = err instanceof Error ? err.message : 'Failed to manually tokenize text.';
-      setLocalError(errorMessage);
-      // Don't close the popup on error so user can see the error and try again
+      failReview(recoveryMessage(err) + ' Sanitize again and recheck manual edits.');
     } finally {
       setLoading(false);
     }
@@ -112,7 +110,7 @@ export const ManualTokenizationPopup: React.FC = () => {
         <Button onClick={handleManualTokenize} disabled={!isFormValid()} loading={isLoading} small>
           Tokenize Manually
         </Button>
-        <Button onClick={closePopup} variant="secondary" small>
+        <Button disabled={isLoading} onClick={closePopup} variant="secondary" small>
           Cancel
         </Button>
       </div>

@@ -6,7 +6,7 @@ import { Button } from '../common/Button';
 import { Card } from '../common/Card';
 import { Tooltip } from '../common/Tooltip';
 import { readTextFile, downloadTextFile } from '../../utils/fileReader';
-import { apiService } from '../../services/api';
+import { apiService, recoveryMessage, SessionExpired } from '../../services/api';
 import { MAX_FILE_SIZE_BYTES } from '../../constants';
 
 // interface DetokenizationViewProps {
@@ -14,15 +14,18 @@ import { MAX_FILE_SIZE_BYTES } from '../../constants';
 // }
 
 export const DetokenizationView: React.FC = () => {
-  const { tokenMapId, detokenizedText, llmOutput, isLoading, setLoading, setLlmOutput, setDetokenizedText, setError, currentDocument, goToNextStep } = useAppStore();
+  const { tokenMapId, detokenizedText, llmOutput, isLoading, setLoading, setLlmOutput, setDetokenizedText, setError, failReview, currentDocument, goToNextStep } = useAppStore();
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileContent, setFileContent] = useState<string | null>(null);
-  const [pastedText, setPastedText] = useState<string>('');
+  const [pastedText, setPastedText] = useState<string>(llmOutput);
   const [errorFile, setErrorFile] = useState<string | null>(null);
-  const [inputMode, setInputMode] = useState<'upload' | 'paste'>('upload');
+  const [inputMode, setInputMode] = useState<'upload' | 'paste'>(llmOutput ? 'paste' : 'upload');
   const MAX_CHAR_LIMIT = 3000000;
 
   const onDrop = useCallback(async (acceptedFiles: File[], fileRejections: FileRejection[]) => {
+    setLlmOutput('');
+    setFileContent(null);
+    setSelectedFile(null);
     setErrorFile(null);
 
     if (fileRejections.length > 0) {
@@ -31,7 +34,7 @@ export const DetokenizationView: React.FC = () => {
       if (firstError.code === 'file-too-large') {
         setErrorFile('File exceeds the 5 MB size limit.');
       } else {
-        setErrorFile(firstError.message);
+        setErrorFile('Please choose one .txt file.');
       }
       return;
     }
@@ -49,20 +52,22 @@ export const DetokenizationView: React.FC = () => {
 
     // Clear pasted text when a file is uploaded
     setPastedText('');
-    setSelectedFile(file);
+    setLoading(true);
     try {
       const content = await readTextFile(file);
+      setSelectedFile(file);
       setFileContent(content);
       setLlmOutput(content);
-    } catch (e: unknown) {
-      setErrorFile(`Failed to read file: ${e instanceof Error ? e.message : 'An unknown error occurred'}`);
-      setSelectedFile(null);
-      setFileContent(null);
+    } catch {
+      setErrorFile('Could not read this file. Choose another .txt file and try again.');
+    } finally {
+      setLoading(false);
     }
-  }, [setLlmOutput]);
+  }, [setLlmOutput, setLoading]);
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
+    disabled: isLoading,
     accept: {
       'text/plain': ['.txt'],
     },
@@ -80,6 +85,8 @@ export const DetokenizationView: React.FC = () => {
   const handlePastedTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const text = e.target.value;
     if (text.length > MAX_CHAR_LIMIT) {
+      setPastedText(text);
+      setLlmOutput('');
       setErrorFile(`Text exceeds maximum limit of ${MAX_CHAR_LIMIT.toLocaleString()} characters.`);
       return;
     }
@@ -102,6 +109,8 @@ export const DetokenizationView: React.FC = () => {
   };
 
   const toggleInputMode = () => {
+    handleRemoveFile();
+    setPastedText('');
     setInputMode(inputMode === 'upload' ? 'paste' : 'upload');
     setErrorFile(null);
   };
@@ -109,13 +118,15 @@ export const DetokenizationView: React.FC = () => {
   const handleDetokenize = async () => {
     if (!llmOutput || !tokenMapId) return;
 
+    setDetokenizedText('');
     setLoading(true);
     setError(null);
     try {
       const response = await apiService.detokenize(tokenMapId, llmOutput);
       setDetokenizedText(response.detokenized_text);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to detokenize document.');
+      if (err instanceof SessionExpired) failReview(recoveryMessage(err));
+      else setError(recoveryMessage(err));
     } finally {
       setLoading(false);
     }
@@ -145,7 +156,7 @@ export const DetokenizationView: React.FC = () => {
       <Card className="flex-1 p-6 flex flex-col min-h-[450px]">
         
         <div className="flex justify-center mb-4">
-          <Button onClick={toggleInputMode} variant="secondary" small>
+          <Button disabled={isLoading} onClick={toggleInputMode} variant="secondary" small>
             {inputMode === 'upload' ? (
               <>
                 <Type className="mr-2" size={18} />
@@ -182,7 +193,7 @@ export const DetokenizationView: React.FC = () => {
                   <FileText className="text-primary" size={20} />
                   <p className="text-gray-800 font-medium text-sm">{selectedFile.name}</p>
                 </div>
-                <Button variant="danger" onClick={handleRemoveFile} small>
+                <Button variant="danger" disabled={isLoading} onClick={handleRemoveFile} small>
                   Remove
                 </Button>
               </div>
@@ -192,6 +203,7 @@ export const DetokenizationView: React.FC = () => {
           /* Paste Text Section */
           <div className="flex flex-col mb-4">
             <textarea
+              disabled={isLoading}
               value={pastedText}
               onChange={handlePastedTextChange}
               placeholder="Paste LLM output here..."
@@ -202,7 +214,7 @@ export const DetokenizationView: React.FC = () => {
                 {pastedText.length.toLocaleString()} / {MAX_CHAR_LIMIT.toLocaleString()}
               </span>
               {pastedText && (
-                <Button variant="danger" onClick={handleClearPastedText} small>
+                <Button variant="danger" disabled={isLoading} onClick={handleClearPastedText} small>
                   Clear
                 </Button>
               )}
@@ -212,7 +224,7 @@ export const DetokenizationView: React.FC = () => {
 
         <div className="flex flex-col flex-grow">
           {errorFile && (
-            <div className="mb-2 text-red-600 flex items-center justify-center space-x-2 animate-fade-in">
+            <div role="alert" className="mb-2 text-red-600 flex items-center justify-center space-x-2 animate-fade-in">
               <XCircle size={20} />
               <span>{errorFile}</span>
             </div>
@@ -238,7 +250,7 @@ export const DetokenizationView: React.FC = () => {
             )}
             </Button>
             <Tooltip content="Copy Detokenized Text">
-              <Button onClick={handleCopyDetokenized} disabled={!detokenizedText || !currentDocument} className="!p-3">
+              <Button aria-label="Copy Detokenized Text" onClick={handleCopyDetokenized} disabled={!detokenizedText || !currentDocument} className="!p-3">
                 <Copy size={20} />
               </Button>
             </Tooltip>
