@@ -11,6 +11,8 @@ interface AppStore extends AppState {
   failReview: (message: string) => void;
   setLlmOutput: (output: string) => void;
   setDetokenizedText: (text: string) => void;
+  activeCopy: symbol | null;
+  copyText: (text: string, onSuccess: () => void) => Promise<void>;
   activeRequest: symbol | null;
   beginRequest: (revertingToken?: string | null) => { current: () => boolean; finish: () => void };
   setError: (error: string | null) => void;
@@ -28,7 +30,7 @@ interface AppStore extends AppState {
   revertingToken: string | null;
 }
 
-const idle = { activeRequest: null, isLoading: false, revertingToken: null };
+const idle = { activeCopy: null, activeRequest: null, isLoading: false, revertingToken: null };
 const initialState = {
   ...idle,
   currentDocument: null,
@@ -91,11 +93,29 @@ export const useAppStore = create<AppStore>((set, get) => ({
   }),
   setLlmOutput: (output) => set({ ...idle, llmOutput: output, detokenizedText: '', error: null }),
   setDetokenizedText: (text) => set({ detokenizedText: text }),
+  // Clipboard writes do not lock navigation. Only the latest copy in this
+  // view owns feedback, independent of cleanup notices from older sessions.
+  copyText: async (text, onSuccess) => {
+    const activeCopy = Symbol();
+    set({ activeCopy });
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      if (get().activeCopy === activeCopy) {
+        set({ activeCopy: null, error: 'Failed to copy text to clipboard.' });
+      }
+      return;
+    }
+    if (get().activeCopy === activeCopy) {
+      set({ activeCopy: null });
+      onSuccess();
+    }
+  },
   // Replacement inputs and resets revoke ownership, including late finally blocks.
   beginRequest: (revertingToken = null) => {
     const activeRequest = Symbol();
     const current = () => get().activeRequest === activeRequest;
-    set({ activeRequest, isLoading: true, revertingToken, error: null, successMessage: null });
+    set({ activeCopy: null, activeRequest, isLoading: true, revertingToken, error: null, successMessage: null });
     return {
       current,
       finish: () => { if (current()) set(idle); },
@@ -111,7 +131,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   goToNextStep: () => {
     const { currentStep } = get();
     if (canAdvance(get())) {
-      set({ currentStep: currentStep + 1, popupState: null, selectionRange: null });
+      set({ activeCopy: null, currentStep: currentStep + 1, popupState: null, selectionRange: null });
     }
   },
   goToPreviousStep: () => {
@@ -120,7 +140,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (currentStep === 2) {
       set(initialState);
     } else if (currentStep > 2) {
-      set({ currentStep: currentStep - 1, error: null, popupState: null, selectionRange: null });
+      set({ activeCopy: null, currentStep: currentStep - 1, error: null, popupState: null, selectionRange: null });
     }
   },
 }));

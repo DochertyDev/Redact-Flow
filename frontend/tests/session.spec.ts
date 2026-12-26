@@ -16,7 +16,7 @@ async function review(page: Page, text: string) {
   await button(page, 'Sanitize').click();
 }
 
-test('switching files clears the review even if deletion fails after the next scan', async ({ page }) => {
+async function switchWithPendingDelete(page: Page) {
   const release = Promise.withResolvers<void>();
   await page.route('**/api/sanitize', route => {
     const { text } = route.request().postDataJSON();
@@ -31,7 +31,12 @@ test('switching files clears the review even if deletion fails after the next sc
   await button(page, 'Previous Step').click();
   await review(page, 'new');
   await expect(button(page, 'Next Step')).toBeEnabled();
-  release.resolve();
+  return release.resolve;
+}
+
+test('switching files clears the review even if deletion fails after the next scan', async ({ page }) => {
+  const release = await switchWithPendingDelete(page);
+  release();
   await expect(page.getByRole('status')).toContainText('could not confirm');
   await expect(page.locator('body')).not.toContainText('private-marker');
   await expect(button(page, 'Next Step')).toBeEnabled();
@@ -122,3 +127,51 @@ for (const operation of ['sanitize', 'tokens/revert', 'detokenize', 'duplicate I
     expect(deleted).toEqual(operation === 'duplicate ID' ? [] : [oldId]);
   });
 }
+
+async function deferCopy(page: Page) {
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => new Promise<void>((resolve, reject) => {
+      window.addEventListener('copy-success', () => resolve(), { once: true });
+      window.addEventListener('copy-failure', () => reject(new Error()), { once: true });
+    });
+  });
+}
+
+for (const view of ['Sanitized', 'Detokenized']) {
+  for (const outcome of ['success', 'failure']) {
+    test(`${view} copy ${outcome} survives a previous map's deletion failure`, async ({ page }) => {
+      const release = await switchWithPendingDelete(page);
+      if (view === 'Detokenized') {
+        await page.route('**/api/detokenize', route => route.fulfill({ json: { detokenized_text: 'new' } }));
+        await button(page, 'Next Step').click();
+        await button(page, 'Switch to Paste Text').click();
+        await page.locator('textarea').fill('[PERSON_1]');
+        await button(page, 'Detokenize').click();
+      }
+      await deferCopy(page);
+      await button(page, `Copy ${view} Text`).click();
+      release();
+      await expect(page.getByRole('status')).toContainText('could not confirm');
+      await page.evaluate(result => window.dispatchEvent(new Event('copy-' + result)), outcome);
+      if (outcome === 'failure') {
+        await expect(page.getByRole('alert')).toContainText('Failed to copy');
+      } else if (view === 'Detokenized') {
+        await expect(button(page, 'Start Over')).toBeVisible();
+      } else {
+        await expect(page.getByText('Sanitized text copied to clipboard!')).toBeVisible();
+      }
+    });
+  }
+}
+
+test('leaving and returning to review invalidates pending clipboard feedback', async ({ page }) => {
+  const release = await switchWithPendingDelete(page);
+  release();
+  await expect(page.getByRole('status')).toBeVisible();
+  await deferCopy(page);
+  await button(page, 'Copy Sanitized Text').click();
+  await button(page, 'Next Step').click();
+  await button(page, 'Previous Step').click();
+  await page.evaluate(() => window.dispatchEvent(new Event('copy-failure')));
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});

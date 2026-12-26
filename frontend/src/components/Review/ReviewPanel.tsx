@@ -19,7 +19,7 @@ export const ReviewPanel: React.FC = () => {
     tokenMapId,
     currentDocument,
     selectionRange,
-    setError,
+    copyText,
     completeReview,
     failReview,
     goToNextStep,
@@ -148,17 +148,9 @@ export const ReviewPanel: React.FC = () => {
     }
   };
 
-  const handleCopySanitized = async () => {
+  const handleCopySanitized = () => {
     if (canExport) {
-      const snapshot = useAppStore.getState();
-      try {
-        await navigator.clipboard.writeText(sanitizedText);
-        if (snapshot !== useAppStore.getState()) return;
-        setSuccessMessage('Sanitized text copied to clipboard!');
-      } catch {
-        if (snapshot !== useAppStore.getState()) return;
-        setError('Failed to copy text to clipboard.');
-      }
+      void copyText(sanitizedText, () => setSuccessMessage('Sanitized text copied to clipboard!'));
     }
   };
 
