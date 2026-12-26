@@ -12,7 +12,7 @@ const scan = (id: string, text: string) => ({
 async function review(page: Page, text: string) {
   const namespace = 'c'.repeat(32);
   await page.route('**/api/exports', route => route.fulfill({ json: {
-    namespace, revision: 1, limit: 10, payload: '[RF:' + namespace + ':1]',
+    namespace, revision: 1, limit: 10, retained: [namespace], payload: '[RF:' + namespace + ':1]',
   } }));
   await page.locator('input[type=file]').setInputFiles({
     name: 'same.txt', mimeType: 'text/plain', buffer: Buffer.from(text),

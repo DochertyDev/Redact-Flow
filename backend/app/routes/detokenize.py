@@ -3,7 +3,7 @@ import time
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from app.models.requests import DetokenizeRequest, ExportRequest
+from app.models.requests import DetokenizeRequest, ExportRequest, TokenMapRequest
 from app.models.responses import DetokenizeResponse, ErrorResponse
 from app.services.exports import InvalidReply, ExportTooLarge
 from app.services.tokenmap_service import EditConflict, ExportUnavailable, MAX_EXPORTS
@@ -15,12 +15,29 @@ def error(status, code, message):
     return JSONResponse(status_code=status, content=ErrorResponse(code=code, message=message).model_dump())
 
 
+def retained_namespaces(request: Request, body: TokenMapRequest):
+    entry = request.app.state.token_map_service.get_token_map_entry(body.token_map_id)
+    if entry is None:
+        raise ExportUnavailable
+    return [item.namespace for item in entry.exports]
+
+
+@router.post("/exports/retained")
+async def retained(request: Request, body: TokenMapRequest):
+    """Read public identifiers without publishing, returning bindings or renewing TTL."""
+    try:
+        return retained_namespaces(request, body)
+    except ExportUnavailable:
+        return error(404, "TOKEN_MAP_NOT_FOUND", "Session unavailable.")
+
+
 @router.post("/exports")
 async def issue(request: Request, body: ExportRequest):
     try:
         snapshot = request.app.state.token_map_service.issue_export(body.token_map_id, body.revision)
         return {"namespace": snapshot.namespace, "revision": snapshot.revision,
-                "payload": snapshot.payload, "limit": MAX_EXPORTS}
+                "payload": snapshot.payload, "limit": MAX_EXPORTS,
+                "retained": retained_namespaces(request, body)}
     except ExportUnavailable:
         return error(404, "TOKEN_MAP_NOT_FOUND", "Session unavailable.")
     except ExportTooLarge:

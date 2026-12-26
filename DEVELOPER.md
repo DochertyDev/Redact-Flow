@@ -106,7 +106,7 @@ The backend exposes the following RESTful API endpoints:
 
 ### Prepare export
 
-Scan creates review revision 1. Every successful manual edit and revert increments it. The review field `sanitized_text` contains internal labels. To prepare an outgoing snapshot, post `token_map_id` and the displayed integer `revision` to `/api/exports`. A stale revision returns 409. Oversized payloads return 413. Success returns `namespace`, `revision`, `limit` and `payload`. Share only the payload. A new preparation always creates a new namespace. Copy and save reuse the same string. Future approval controls (#31) should gate that snapshot and clear approval on edits.
+Scan creates review revision 1. Every successful manual edit and revert increments it. The review field `sanitized_text` contains internal labels. To prepare an outgoing snapshot, post `token_map_id` and the displayed integer `revision` to `/api/exports`. A stale revision returns 409. Oversized payloads return 413. Success returns `namespace`, `revision`, `limit`, `retained` and `payload`. The UI intersects known exports with the retained namespace list. After a lost response, `POST /api/exports/retained` with `token_map_id` reads the same list without issuing another export or renewing expiry. If the check fails, the UI withdraws the outgoing preview and keeps earlier choices for explicit restoration attempts. Share only the payload. A new preparation always creates a new namespace. Copy and save reuse the same string. Future approval controls (#31) should gate that snapshot and clear approval on edits.
 
 ### Detokenize Text
 

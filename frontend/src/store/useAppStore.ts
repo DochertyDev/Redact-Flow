@@ -5,6 +5,7 @@ import { AppState, PreparedExport, Document, SanitizeResponse, PopupState } from
 interface AppStore extends AppState {
   cleanupWarning: boolean;
   dismissCleanupWarning: () => void;
+  retainExports: (namespaces: string[] | null) => void;
   publishExport: (snapshot: PreparedExport) => void;
   issued: ReadonlyMap<string, string>;
   setCurrentDocument: (doc: Document | null) => void;
@@ -67,12 +68,19 @@ export const useAppStore = create<AppStore>((set, get) => ({
   cleanupWarning: false,
   dismissCleanupWarning: () => set({ cleanupWarning: false }),
   setCurrentDocument: (doc) => set({ ...initialState, currentDocument: doc }),
+  // Never import unseen preparations. If the check also failed, keep known
+  // choices for explicit restore attempts but withdraw the unverified preview.
+  retainExports: (namespaces) => set(state => ({
+    exports: namespaces ? state.exports.filter(item => namespaces.includes(item.namespace)) : state.exports,
+    prepared: state.prepared && namespaces?.includes(state.prepared.namespace) ? state.prepared : null,
+  })),
   publishExport: (prepared) => set(state => {
-    const { namespace, revision, limit } = prepared;
+    const { namespace, revision, retained } = prepared;
     if (state.revision !== revision || state.exports.some(item => item.namespace === namespace)) {
       throw new Error('Unexpected export.');
     }
-    return { prepared, exports: [...state.exports, { namespace, revision }].slice(-limit) };
+    const known = state.exports.filter(item => retained.includes(item.namespace));
+    return { prepared, exports: [...known, { namespace, revision }] };
   }),
   completeReview: (response) => set(state => {
     if (response.revision !== state.revision + 1) throw new Error('Unexpected revision.');

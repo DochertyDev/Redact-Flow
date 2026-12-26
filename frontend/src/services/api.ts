@@ -118,6 +118,7 @@ export class InvalidScan extends Error {
 }
 
 export class SessionExpired extends Error {}
+export class ExportUnavailable extends Error {}
 class RequestFailure extends Error {}
 
 export function recoveryMessage(error: unknown) {
@@ -126,6 +127,10 @@ export function recoveryMessage(error: unknown) {
   }
   if (error instanceof RequestFailure) return error.message;
   return 'Processing failed. Check the input and try again.';
+}
+
+function validNamespaces(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id));
 }
 
 class ApiService {
@@ -154,8 +159,11 @@ class ApiService {
         if (code === 'EXPORT_TOO_LARGE') {
           throw new RequestFailure('This export exceeds the reply limit. Review a smaller section before sharing.');
         }
-        if (code === 'INVALID_REPLY' || code === 'EXPORT_UNAVAILABLE') {
-          throw new RequestFailure('Check the selected export and use an unmodified reply from just that export. If it is unavailable, prepare a new export and request a new reply.');
+        if (response.status === 404 && code === 'EXPORT_UNAVAILABLE') {
+          throw new ExportUnavailable();
+        }
+        if (code === 'INVALID_REPLY') {
+          throw new RequestFailure('Check the selected export and use a reply containing intact placeholders from that export only.');
         }
         if (code === 'INVALID_REQUEST' || response.status === 422) {
           throw new RequestFailure('The backend rejected the input. Check its format and length, then try again.');
@@ -184,10 +192,19 @@ class ApiService {
     }
   }
 
+  public async retainedExports(tokenMapId: string): Promise<string[]> {
+    const { data } = await this.api.post('/exports/retained', { token_map_id: tokenMapId }, { timeout: 5000 });
+    if (!validNamespaces(data)) {
+      throw new Error('Invalid retention response.');
+    }
+    return data;
+  }
+
   public async prepare(tokenMapId: string, revision: number, text: string, tokens: TokenInfo[]) {
     const { data } = await this.api.post<PreparedExport>('/exports', { token_map_id: tokenMapId, revision });
     if (data.revision !== revision || typeof data.namespace !== 'string' ||
-        !/^[a-f0-9]{32}$/.test(data.namespace) || !Number.isSafeInteger(data.limit) || data.limit < 1) {
+        !/^[a-f0-9]{32}$/.test(data.namespace) || !Number.isSafeInteger(data.limit) ||
+        !validNamespaces(data.retained) || data.retained.length > data.limit || !data.retained.includes(data.namespace)) {
       throw new Error('Invalid export.');
     }
     // Verify the payload against the reviewed spans, including literal escapes.

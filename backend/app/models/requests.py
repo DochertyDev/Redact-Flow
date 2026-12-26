@@ -15,8 +15,11 @@ class SanitizeRequest(BaseModel):
     )
 
 
-class ExportRequest(BaseModel):
+class TokenMapRequest(BaseModel):
     token_map_id: UUID
+
+
+class ExportRequest(TokenMapRequest):
     revision: int = Field(..., strict=True, ge=1)
 
 

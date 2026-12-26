@@ -83,6 +83,7 @@ export interface PreparedExport {
   namespace: string;
   payload: string;
   limit: number;
+  retained: string[];
 }
 
 export interface DetokenizeRequest {

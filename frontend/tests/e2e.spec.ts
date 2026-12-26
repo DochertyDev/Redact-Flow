@@ -143,3 +143,98 @@ test('different documents with the same review counters cannot exchange replies'
   await page.getByRole('button', { name: 'Detokenize', exact: true }).click();
   await expect(page.getByText('123-456-7890John Doe123-456-7890', { exact: true })).toBeVisible();
 });
+
+test('lost prepare responses reconcile only known exports and gate copying', async ({ page }) => {
+  await prepare(page);
+  const copy = page.getByRole('button', { name: 'Copy Sanitized Text' });
+  const save = page.getByRole('button', { name: 'Download Sanitized File' });
+  const next = page.getByRole('button', { name: 'Next Step' });
+  let published = 0;
+  await page.route('**/api/exports', async route => {
+    const response = await route.fetch();
+    expect(response.ok()).toBeTruthy();
+    published++;
+    await route.abort();
+  });
+  for (let i = 1; i <= 10; i++) {
+    await page.getByRole('button', { name: 'Prepare another export' }).click();
+    await expect(page.getByRole('alert')).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Prepare/ })).toBeEnabled();
+    expect(published).toBe(i);
+    if (i < 10) await expect(copy).toBeEnabled();
+  }
+  await expect(page.getByLabel('Outgoing text')).toHaveCount(0);
+  await expect(copy).toBeDisabled();
+  await expect(page.getByRole('alert')).toContainText('previous preview is no longer available');
+  await expect(save).toBeDisabled();
+  await expect(next).toBeDisabled();
+  await page.unroute('**/api/exports');
+  await prepare(page);
+  await next.click();
+  await expect(page.getByRole('option')).toHaveCount(2);
+});
+
+test('confirmed eviction clears selection and matching preview without falling back', async ({ page }) => {
+  const issued = page.waitForRequest('**/api/exports');
+  const first = await prepare(page);
+  const request = await issued;
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  await click('Prepare another export');
+  await expect(page.getByLabel('Outgoing text')).not.toHaveText(first);
+  const second = await page.getByLabel('Outgoing text').innerText();
+  await click('Next Step');
+  await click('Switch to Paste Text');
+  const selector = page.getByRole('combobox');
+  const reply = page.locator('textarea');
+  const publish = async () => {
+    const response = await page.request.post(request.url(), { data: request.postDataJSON() });
+    expect(response.ok()).toBeTruthy();
+  };
+  for (let i = 0; i < 9; i++) await publish();
+  await select(page);
+  await reply.fill(first);
+  await click('Detokenize');
+  await expect(page.getByRole('alert')).toContainText('no longer available');
+  await expect(selector).toHaveValue('');
+  await expect(page.getByRole('option')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Detokenize', exact: true })).toBeDisabled();
+  await expect(reply).toHaveValue(first);
+  await select(page);
+  await click('Detokenize');
+  await expect(page.getByRole('alert')).toContainText('selected export');
+  await expect(selector).toHaveValue(second.split(':')[1]);
+  await reply.fill(second);
+  await click('Detokenize');
+  await expect(page.getByText(original, { exact: true })).toBeVisible();
+  await click('Previous Step');
+  await expect(page.getByRole('button', { name: 'Copy Sanitized Text' })).toBeEnabled();
+  await publish();
+  await click('Next Step');
+  await select(page);
+  await click('Detokenize');
+  await expect(page.getByRole('alert')).toContainText('no longer available');
+  await expect(selector).toHaveValue('');
+  await expect(page.getByRole('option')).toHaveCount(1);
+  await click('Previous Step');
+  await expect(page.getByLabel('Outgoing text')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Copy Sanitized Text' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Download Sanitized File' })).toBeDisabled();
+});
+
+test('failed retention check withdraws preview and later success prunes stale choices', async ({ page }) => {
+  await prepare(page);
+  await page.route('**/api/exports/retained', route => route.abort(), { times: 1 });
+  await page.route('**/api/exports', async route => {
+    // Simulate other publications while the client cannot read the result.
+    for (let i = 0; i < 9; i++) expect((await route.fetch()).ok()).toBeTruthy();
+    await route.abort();
+  }, { times: 1 });
+  await page.getByRole('button', { name: 'Prepare another export' }).click();
+  await expect(page.getByRole('alert')).toContainText('Could not verify');
+  await expect(page.getByRole('button', { name: 'Copy Sanitized Text' })).toBeDisabled();
+  const next = page.getByRole('button', { name: 'Next Step' });
+  await expect(next).toBeEnabled();
+  await prepare(page);
+  await next.click();
+  await expect(page.getByRole('option')).toHaveCount(2);
+});

@@ -6,7 +6,7 @@ import { Button } from '../common/Button';
 import { Card } from '../common/Card';
 import { Tooltip } from '../common/Tooltip';
 import { readTextFile, downloadTextFile } from '../../utils/fileReader';
-import { apiService, recoveryMessage, SessionExpired } from '../../services/api';
+import { apiService, ExportUnavailable, recoveryMessage, SessionExpired } from '../../services/api';
 import { MAX_FILE_SIZE_BYTES } from '../../constants';
 
 // interface DetokenizationViewProps {
@@ -15,7 +15,7 @@ import { MAX_FILE_SIZE_BYTES } from '../../constants';
 
 export const DetokenizationView: React.FC = () => {
   const [namespace, selectExport] = useState('');
-  const { exports, tokenMapId, detokenizedText, llmOutput, isLoading, copyText, beginRequest, setLlmOutput, setDetokenizedText, setError, failReview, currentDocument, goToNextStep } = useAppStore();
+  const { exports, retainExports, tokenMapId, detokenizedText, llmOutput, isLoading, copyText, beginRequest, setLlmOutput, setDetokenizedText, setError, failReview, currentDocument, goToNextStep } = useAppStore();
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [pastedText, setPastedText] = useState<string>(llmOutput);
@@ -131,7 +131,11 @@ export const DetokenizationView: React.FC = () => {
     } catch (err: unknown) {
       if (!request.current()) return;
       if (err instanceof SessionExpired) failReview(recoveryMessage(err));
-      else setError(recoveryMessage(err));
+      else if (err instanceof ExportUnavailable) {
+        retainExports(exports.filter(item => item.namespace !== namespace).map(item => item.namespace));
+        selectExport('');
+        setError('This export is no longer available. Return to review, prepare a new export and request a new reply.');
+      } else setError(recoveryMessage(err));
     } finally {
       request.finish();
     }

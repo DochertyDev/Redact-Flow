@@ -14,7 +14,7 @@ import { Download, ArrowRight, Maximize, BrushCleaning, Copy } from 'lucide-reac
 
 export const ReviewPanel: React.FC = () => {
   const {
-    sanitizedText, revision, prepared, publishExport, setError, exports,
+    sanitizedText, revision, prepared, publishExport, retainExports, setError, exports,
     tokens,
     tokenMapId,
     currentDocument,
@@ -150,8 +150,24 @@ export const ReviewPanel: React.FC = () => {
       if (request.current()) publishExport(snapshot);
     } catch (error) {
       if (!request.current()) return;
-      if (error instanceof SessionExpired) failReview(recoveryMessage(error));
-      else setError(recoveryMessage(error));
+      if (error instanceof SessionExpired) return failReview(recoveryMessage(error));
+      // A lost response may still have consumed a retention slot. Never retry issuance.
+      if (exports.length) {
+        try {
+          const retained = await apiService.retainedExports(tokenMapId);
+          if (!request.current()) return;
+          retainExports(retained);
+          if (prepared && !retained.includes(prepared.namespace)) {
+            return setError('Preparation could not be confirmed and the previous preview is no longer available. Prepare a new export before sharing.');
+          }
+        } catch (checkError) {
+          if (!request.current()) return;
+          if (checkError instanceof SessionExpired) return failReview(recoveryMessage(checkError));
+          retainExports(null);
+          return setError('Could not verify earlier exports. Prepare again before sharing. Earlier replies still require a live export.');
+        }
+      }
+      setError(recoveryMessage(error));
     } finally {
       request.finish();
     }
@@ -344,7 +360,7 @@ export const ReviewPanel: React.FC = () => {
                         <Button small disabled={!canExport} onClick={prepare}>
                           {prepared ? 'Prepare another export' : 'Prepare export'}
                         </Button>
-                        <p className="mt-2">Preparing keeps the last 10 exports in this session. Older ones become unavailable.</p>
+                        <p className="mt-2">Only the last 10 preparations are kept, even if a response is lost. Restoration requires a live session.</p>
                         {prepared && !isLoading ? <>
                           <p className="my-2">Copy and download use this export · revision {revision} · {prepared.namespace.slice(0, 8)}</p>
                           <pre aria-label="Outgoing text" className="max-h-32 overflow-auto whitespace-pre-wrap break-all bg-white p-2">{prepared.payload}</pre>

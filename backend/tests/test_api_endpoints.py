@@ -396,3 +396,22 @@ def test_export_selection_is_required_and_scoped(client):
     assert client.post(endpoint, json=first).json()["detokenized_text"] == "first@example.com"
     app.state.token_map_service.get_token_map_entry(UUID(a["token_map_id"])).expires_at = 0
     assert client.post(endpoint, json=first).status_code == 404
+
+
+def test_retained_namespaces_are_scoped_read_only_and_expire(client):
+    review = client.post("/api/sanitize", json={"text": "one@example.com"}).json()
+    other = client.post("/api/sanitize", json={"text": "two@example.com"}).json()
+    issue(client, other)
+    endpoint = "/api/exports/retained"
+    ref = {"token_map_id": review["token_map_id"]}
+    entry = app.state.token_map_service.get_token_map_entry(UUID(ref["token_map_id"]))
+    expiry = entry.expires_at
+    assert client.post(endpoint, json=ref).json() == []
+    first = issue(client, review)
+    result = client.post("/api/exports", json={**ref, "revision": review["revision"]}).json()
+    expected = [first["namespace"], result["namespace"]]
+    assert result["retained"] == expected
+    assert client.post(endpoint, json=ref).json() == expected
+    assert entry.expires_at == expiry and len(entry.exports) == 2
+    entry.expires_at = 0
+    assert client.post(endpoint, json=ref).status_code == 404
