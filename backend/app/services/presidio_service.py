@@ -1,5 +1,6 @@
 import logging
 from collections import defaultdict
+from copy import copy
 from typing import Dict, List, Optional, Tuple
 
 from presidio_analyzer import AnalyzerEngine, RecognizerResult
@@ -65,35 +66,28 @@ class PresidioService:
         logger.info(f"PresidioService initialized with custom recognizer registry.")
 
     def _resolve_conflicts(self, results: List[RecognizerResult]) -> List[RecognizerResult]:
-        """
-        Resolves overlapping recognizer results by keeping the one with the highest score.
+        """Union overlapping half-open spans, leaving adjacent spans separate.
+
+        Highest confidence determines the label. Equal scores favor the
+        lexicographically first entity type, independent of detector order.
         """
         if not results:
             return []
 
-        # Sort by start position, then by score descending to prioritize higher scores in case of a tie in position
-        sorted_results = sorted(results, key=lambda r: (r.start, -r.score))
-
-        filtered_results = []
-        last_result = None
-
-        for result in sorted_results:
-            if last_result is None:
-                filtered_results.append(result)
-                last_result = result
+        resolved = []
+        for result in sorted(results, key=lambda r: r.start):
+            if not resolved or result.start >= resolved[-1].end:
+                resolved.append(result)
                 continue
 
-            # Check for overlap
-            if result.start >= last_result.end:
-                # No overlap, add the result
-                filtered_results.append(result)
-                last_result = result
-            else:
-                # Overlap detected. The list is sorted by score, so the `last_result`
-                # which came first at this position, is the one to keep.
-                logger.debug("Ignoring overlapping entity.")
-        
-        return filtered_results
+            previous = resolved[-1]
+            winner = min(previous, result, key=lambda r: (-r.score, r.entity_type))
+            merged = copy(winner)
+            merged.start = previous.start
+            merged.end = max(previous.end, result.end)
+            resolved[-1] = merged
+
+        return resolved
 
     def analyze_text(self, text: str, entities: Optional[List[str]] = None) -> List[RecognizerResult]:
         """
@@ -190,7 +184,7 @@ class PresidioService:
         consistency_map = {}
         entity_counters = defaultdict(int)
         
-        sorted_results = sorted(analyzer_results, key=lambda x: x.start)
+        sorted_results = self._resolve_conflicts(analyzer_results)
 
         for result in sorted_results:
             original_pii = text[result.start:result.end]
