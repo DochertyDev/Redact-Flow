@@ -1,13 +1,18 @@
+import { apiService, SessionExpired } from '../services/api';
 import { create } from 'zustand';
 import { AppState, Document, SanitizeResponse, PopupState } from '../types/index.ts';
 
 interface AppStore extends AppState {
+  cleanupWarning: boolean;
+  dismissCleanupWarning: () => void;
   issued: ReadonlyMap<string, string>;
   setCurrentDocument: (doc: Document | null) => void;
   completeReview: (response: SanitizeResponse) => void;
   failReview: (message: string) => void;
   setLlmOutput: (output: string) => void;
   setDetokenizedText: (text: string) => void;
+  activeCopy: symbol | null;
+  copyText: (text: string, onSuccess: () => void) => Promise<void>;
   activeRequest: symbol | null;
   beginRequest: (revertingToken?: string | null) => { current: () => boolean; finish: () => void };
   setError: (error: string | null) => void;
@@ -25,7 +30,7 @@ interface AppStore extends AppState {
   revertingToken: string | null;
 }
 
-const idle = { activeRequest: null, isLoading: false, revertingToken: null };
+const idle = { activeCopy: null, activeRequest: null, isLoading: false, revertingToken: null };
 const initialState = {
   ...idle,
   currentDocument: null,
@@ -54,6 +59,9 @@ export function canAdvance(state: AppState) {
 
 export const useAppStore = create<AppStore>((set, get) => ({
   ...initialState,
+  // A failed deletion concerns the backend, independent of the active document.
+  cleanupWarning: false,
+  dismissCleanupWarning: () => set({ cleanupWarning: false }),
   setCurrentDocument: (doc) => set({ ...initialState, currentDocument: doc }),
   completeReview: (response) => set(state => {
     // Retired bindings remain valid for older replies. Check both directions
@@ -85,11 +93,29 @@ export const useAppStore = create<AppStore>((set, get) => ({
   }),
   setLlmOutput: (output) => set({ ...idle, llmOutput: output, detokenizedText: '', error: null }),
   setDetokenizedText: (text) => set({ detokenizedText: text }),
+  // Clipboard writes do not lock navigation. Only the latest copy in this
+  // view owns feedback, independent of cleanup notices from older sessions.
+  copyText: async (text, onSuccess) => {
+    const activeCopy = Symbol();
+    set({ activeCopy });
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      if (get().activeCopy === activeCopy) {
+        set({ activeCopy: null, error: 'Failed to copy text to clipboard.' });
+      }
+      return;
+    }
+    if (get().activeCopy === activeCopy) {
+      set({ activeCopy: null });
+      onSuccess();
+    }
+  },
   // Replacement inputs and resets revoke ownership, including late finally blocks.
   beginRequest: (revertingToken = null) => {
     const activeRequest = Symbol();
     const current = () => get().activeRequest === activeRequest;
-    set({ activeRequest, isLoading: true, revertingToken, error: null, successMessage: null });
+    set({ activeCopy: null, activeRequest, isLoading: true, revertingToken, error: null, successMessage: null });
     return {
       current,
       finish: () => { if (current()) set(idle); },
@@ -105,7 +131,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   goToNextStep: () => {
     const { currentStep } = get();
     if (canAdvance(get())) {
-      set({ currentStep: currentStep + 1, popupState: null, selectionRange: null });
+      set({ activeCopy: null, currentStep: currentStep + 1, popupState: null, selectionRange: null });
     }
   },
   goToPreviousStep: () => {
@@ -114,7 +140,22 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (currentStep === 2) {
       set(initialState);
     } else if (currentStep > 2) {
-      set({ currentStep: currentStep - 1, error: null, popupState: null, selectionRange: null });
+      set({ activeCopy: null, currentStep: currentStep - 1, error: null, popupState: null, selectionRange: null });
     }
   },
 }));
+
+// Observe ownership changes after the synchronous reset. Edits keep their map.
+// A late scan can also allocate a map that never entered the store.
+export async function retireMap(id: string) {
+  if (!id || id.toLowerCase() === useAppStore.getState().tokenMapId.toLowerCase()) return;
+  try {
+    await apiService.deleteTokenMap(id);
+  } catch (error) {
+    if (!(error instanceof SessionExpired)) useAppStore.setState({ cleanupWarning: true });
+  }
+}
+
+useAppStore.subscribe((state, previous) => {
+  if (previous.tokenMapId !== state.tokenMapId) void retireMap(previous.tokenMapId);
+});

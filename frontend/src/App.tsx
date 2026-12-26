@@ -21,7 +21,7 @@ declare global {
 }
 
 function App() {
-  const { currentStep, goToNextStep, setCurrentDocument, error } = useAppStore();
+  const { currentStep, goToNextStep, setCurrentDocument, error, cleanupWarning, dismissCleanupWarning } = useAppStore();
   const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
 
   useEffect(() => {
@@ -126,6 +126,12 @@ function App() {
               </div>
             )}
           </>
+        )}
+        {cleanupWarning && (
+          <div role="status" className="mx-auto mb-4 max-w-2xl rounded-lg border border-amber-400 bg-amber-50 p-4 text-amber-950">
+            We could not confirm deletion of a previous token map. It may remain on the backend until it expires.
+            <button className="ml-2 underline" onClick={dismissCleanupWarning}>Dismiss</button>
+          </div>
         )}
         {error && (
           <div role="alert" className="mx-auto mb-4 max-w-2xl rounded-lg border border-red-400 bg-red-50 p-4 text-red-900">

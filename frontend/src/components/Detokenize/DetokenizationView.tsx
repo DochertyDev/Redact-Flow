@@ -14,7 +14,7 @@ import { MAX_FILE_SIZE_BYTES } from '../../constants';
 // }
 
 export const DetokenizationView: React.FC = () => {
-  const { tokenMapId, detokenizedText, llmOutput, isLoading, beginRequest, setLlmOutput, setDetokenizedText, setError, failReview, currentDocument, goToNextStep } = useAppStore();
+  const { tokenMapId, detokenizedText, llmOutput, isLoading, copyText, beginRequest, setLlmOutput, setDetokenizedText, setError, failReview, currentDocument, goToNextStep } = useAppStore();
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [pastedText, setPastedText] = useState<string>(llmOutput);
@@ -140,15 +140,8 @@ export const DetokenizationView: React.FC = () => {
     }
   };
 
-  const handleCopyDetokenized = async () => {
-    if (detokenizedText) {
-      try {
-        await navigator.clipboard.writeText(detokenizedText);
-        goToNextStep(); // Automatically move to download step
-      } catch {
-        setError('Failed to copy text to clipboard.');
-      }
-    }
+  const handleCopyDetokenized = () => {
+    if (detokenizedText) void copyText(detokenizedText, goToNextStep);
   };
 
   return (
