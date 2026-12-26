@@ -1,0 +1,43 @@
+# Where text goes in RedactFlow
+
+Use invented text throughout. The table describes the source on main at `f55b035`. Its checks are instructions. Only the observations below were exercised in this review.
+
+## Trust boundary checklist
+
+| Surface | Current behavior and limits | Synthetic check |
+| --- | --- | --- |
+| Setup and processing | Installation, model downloads and builds may need a connection. Electron loads bundled UI files and normally calls a loopback API. Browser mode defaults to localhost but accepts `VITE_BACKEND_URL`. Compose publishes ports beyond loopback by default ([#22](https://github.com/DochertyDev/Redact-Flow/issues/22)). | Check the actual API destination and listening interfaces for each build. Repeat the offline check below. |
+| Import | The UI reads one plain `.txt` file (up to 5 MiB) or accepts pasted text (3,000,000 JS string units). It keeps source and filename in state. Pasting supplies `original_text.txt`. These limits do not guarantee analysis will finish. | Select then Remove a file. Paste then Clear text. Check that proceeding is disabled and no analysis ran. Reimport and confirm Sanitize sends text without the filename. |
+| Detection | Detection uses English. It can miss identifiers and flag harmless numbers. Some analyzer errors return zero findings and leave unchanged input available for export. | Compare positive and negative fixtures per type ([#18](https://github.com/DochertyDev/Redact-Flow/issues/18)). Test short, long and boundary inputs. Compare forced failure with genuine zero findings. Require failure to block both exports and preserve input ([#12](https://github.com/DochertyDev/Redact-Flow/issues/12)). |
+| Review and map | FastAPI keeps source, original values, token mappings and occurrence spans in process memory. The UI receives proposed text, map ID, values, offsets, types and scores. Manual addition sends selected text, offsets, label and map ID. Revert sends token and ID and may expose the value again. | Compare spans with the original. Cancel a selection and check for no request or text change. Add then revert a mark and recheck every occurrence and the outgoing text. |
+| Diagnostics | The review console can show source and response. Backend logs can include original values, packaged startup writes a log file and errors can include exception details. | Use unique synthetic markers on success and failure. Check console, logs, disk and error responses for them. Treat any retained content as sensitive ([#10](https://github.com/DochertyDev/Redact-Flow/issues/10)). |
+| Outgoing text | Copy writes the redacted string. Download suggests `sanitized_<source filename>`. Both can reveal missed text, context and links between repeated tokens. No provider call is part of these controls. | Compare clipboard and file contents with the reviewed text and inspect the filename. Check for unexpected requests. Simulate a reply locally. |
+| Restore | The UI reads the reply and sends text and map ID. The backend replaces matching strings. Altered or missing tokens may fail to restore and misplaced tokens may reveal values in the wrong context. The UI holds reply and restored text. | Compare an intact round trip with an edited reply. Inspect the sensitive preview, clipboard and `detokenized_<source filename>` download. Check that changing input cannot export stale results. |
+| Reset and expiry | Start Over resets UI state without deleting the backend map. Default TTL is 3,600 seconds. Manual addition and revert reset the clock. Reading does not. Expired maps are rejected on lookup and periodically cleaned up. Displayed text can remain. | Reset and check map lifetime separately. Use a short test TTL, restore before and after expiry and check existing previews and files. |
+| Quit | Closing a browser tab can lose the map ID while a separate backend keeps running. Electron requests backend termination on last window close and quit. Backend restart loses the map. No secure memory erasure is guaranteed. | Check process exit, relaunch and confirm the previous ID cannot restore. Check which files and logs remain. |
+
+**Outside app control.** Keyboards, extensions, clipboard history or sync, downloads, OS storage and backups may retain text or names. A provider you choose can retain or process whatever you send. Map expiry cannot recall those copies.
+
+## Offline acceptance check for an installed build
+
+After setup, cold-start with external access blocked and loopback available. Observe attempted connections from the app and child processes through import, cancel, review, both exports, restore, failure, expiry and quit. Require no automatic off-device transmission, telemetry, remote assets, model downloads or cloud fallback. Repeat with the model unavailable and require a clear failure. Record build, platform, listeners and results before claiming offline operation. A hosted preview depends on its host for delivery and may use a remote backend. It can demonstrate the workflow with synthetic data only.
+
+## Observed synthetic trace
+
+On `f55b035`, Playwright drove the Vite UI in Chromium. Requests went to the FastAPI routes through an in-process test client with fixed detector spans. The app's token generation, map service and restoration ran. This did not test live detection, transport, clipboard, the Windows package, process exit or network isolation.
+
+- Removed and reselected `case29.txt` containing `Pilot Zed and Zed`. Remove sent no API request. After Sanitize, cancelling a manual selection sent no additional request.
+- Downloaded `sanitized_case29.txt` containing `Pilot [PERSON_1] and [PERSON_1]`. Pasted that text as the reply. The contents of `detokenized_case29.txt` matched the source exactly.
+- Start Over left the map in the backend. Moving its deadline into the past made the next restore return HTTP 404 and removed the entry. A separate simulated analyzer exception returned HTTP 200 with unchanged text and no findings.
+
+## Proposed behavior and wording for [#29](https://github.com/DochertyDev/Redact-Flow/issues/29)
+
+These prompts and checks still need UI integration and tests. Show first use before input and the relevant export message before either Copy or Download. Cancel must leave the review intact without writing a file or clipboard entry. Block incomplete analysis before offering redacted export.
+
+**First use** — “Use synthetic English text for now. This build may log original details. Check that the backend runs on your device. Detection can miss details or flag harmless text. Review every line. Keep your original. Restoration needs the same session map, which normally expires after an hour and is lost on backend restart.”
+
+**Redacted export** — “Check for missed details, identifying context and repeated placeholders that link mentions. Downloads include the source filename. Clipboard history and files may persist. Share only what your recipient or provider may see.”
+
+**Restored export** — “This text may contain original sensitive values. Check each substitution and the filename. Copy or save only to a trusted destination.”
+
+[Issue #21](https://github.com/DochertyDev/Redact-Flow/issues/21) proposes visible expiry, renewal on use, explicit clearing and optional passphrase-protected, authenticated map export and import. The current workflow provides no such recovery file. Losing the active map prevents automatic restoration from placeholders alone.

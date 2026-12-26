@@ -8,7 +8,7 @@
 RedactFlow
 </h1>
 
-<h2 align="center">Keep your data private, anonymize sensitive documents locally for secure LLM processing.</h2>
+<h2 align="center">Review English text and replace sensitive details with reversible placeholders.</h2>
 
 <div align="center">
 
@@ -50,157 +50,41 @@ RedactFlow
 
 ## 📄 Overview
 
-RedactFlow is a local-only web application designed to help users safely process sensitive documents with external Large Language Models (LLMs) and then restore the original Personally Identifiable Information (PII). It achieves this by leveraging Microsoft Presidio for PII detection and anonymization, replacing sensitive data with unique tokens. After LLM processing, the original PII can be restored using a secure token map.
-
-This application consists of two main parts:
-
-- A **React/TypeScript frontend** for an intuitive user interface.
-- A **Python/FastAPI backend** that handles PII detection, anonymization, and token management.
-
-Both components are designed to run locally on your machine, ensuring that sensitive data never leaves your environment.
+**Use synthetic examples while the privacy safeguards are under review.** Current logs can contain source text or original values. Analysis can fail and still show unchanged text as a result. See the [privacy checklist and verification limits](PRIVACY.md).
 
 ### Features
 
--   **PII Detection & Anonymization:** Utilizes Microsoft Presidio to identify and replace sensitive information (e.g., names, emails, phone numbers, credit card numbers) with unique, reversible tokens.
--   **Secure Token Mapping:** Maintains a temporary, in-memory map of tokens to original PII values, ensuring data privacy.
--   **Guided Workflow:** A step-by-step interface guides users through document upload, sanitization, review, LLM output processing, and detokenization.
--   **Local-Only Operation:** All processing occurs on your local machine, providing maximum control over your data.
--   **Modern Glassmorphism UI:** A sleek, light-themed user interface featuring frosted glass effects, subtle gradients, and smooth animations for an intuitive and visually appealing experience.
+1. Paste plain text or select a `.txt` file. **Sanitize** sends its text to the configured backend for English detection with Microsoft Presidio.
+2. Compare the original and proposed redactions. Mark missed details manually and check the entire result. Repeated placeholders link mentions, and context can still identify people.
+3. Copy or download only what you intend to share. The download name includes the original filename. You decide whether to send anything to an external service.
+4. Paste or load the reply and choose **Detokenize**. Review the restored text before saving. This requires intact placeholders and the matching live map. Keep your original.
 
 ### Architecture and Data Flow
 
-#### High-Level Architecture Diagram
+The desktop app normally uses a backend on the same device. Browser builds can point elsewhere. The diagram follows one local session.
 
 ```mermaid
-graph TD;
-    subgraph User Interaction
-        User([User]);
-        WebApp[Frontend - React/Vite];
+flowchart TD
+    subgraph Device[Local installation]
+        UI["React review · source and filename"]
+        API["FastAPI and Presidio"]
+        Map["Backend memory · source, spans and original values"]
+        Out["Reviewed text with placeholders"]
+        Restored["Restored text with sensitive values"]
+        Logs["Console or logs may contain originals"]
+        UI -->|Source text and review edits| API
+        API -->|Text, map ID, spans and values| UI
+        API <-->|Create, edit or look up| Map
+        UI --> Out
+        UI -->|Reply text and map ID| API
+        API --> Restored
+        UI -.-> Logs
+        API -.-> Logs
     end
-
-    subgraph Backend Services
-        FastAPI[Backend - FastAPI];
-        PresidioSvc[PII Analysis Service];
-        TokenMapSvc[Token Management Service];
-        EncryptionSvc[Encryption Service];
-    end
-
-    subgraph Application Packaging
-        Electron[Electron Wrapper];
-        Docker[Docker Compose];
-    end
-
-    subgraph Frontend Internals
-        direction LR
-        Components[UI & View Components];
-        StateMgmt[State Management - Zustand];
-        APICalls[API Service];
-    end
-
-    User --> WebApp;
-    User --> Electron;
-    Electron --> WebApp;
-
-    WebApp --> Components;
-    WebApp --> StateMgmt;
-    WebApp --> APICalls;
-    
-    APICalls ==> FastAPI;
-    
-    FastAPI --> PresidioSvc;
-    FastAPI --> TokenMapSvc;
-    TokenMapSvc --> EncryptionSvc;
-
-    Docker -.-> FastAPI;
-    Docker -.-> WebApp;
-
-    style WebApp fill:#61DAFB,stroke:#000,stroke-width:2px;
-    style FastAPI fill:#009688,stroke:#000,stroke-width:2px,color:#fff;
-    style Electron fill:#9FEAF9,stroke:#000,stroke-width:2px;
-    style PresidioSvc fill:#f0ad4e;
-    style TokenMapSvc fill:#f0ad4e;
-    style EncryptionSvc fill:#f0ad4e;
-    style Docker fill:#2496ED,stroke:#000,stroke-width:2px,color:#fff;
-
-```
-
-#### Data Model ERD
-
-```mermaid
-erDiagram
-    SANITIZE_REQUEST ||--|{ SANITIZE_RESPONSE : "generates"
-    SANITIZE_RESPONSE ||--o{ TOKEN_INFO : "contains"
-    SANITIZE_RESPONSE }|..|{ TOKEN_MAP_DATA : "creates"
-    TOKEN_MAP_DATA ||--o{ TOKEN_MAPPING : "has"
-    DETOKENIZE_REQUEST }|..|{ TOKEN_MAP_DATA : "uses"
-    DETOKENIZE_REQUEST ||--|{ DETOKENIZE_RESPONSE : "generates"
-    TOKEN_UPDATE_REQUEST }|..|{ TOKEN_MAP_DATA : "updates"
-    MANUAL_TOKEN_REQUEST }|..|{ TOKEN_MAP_DATA : "updates"
-    REVERT_TOKEN_REQUEST }|..|{ TOKEN_MAP_DATA : "updates"
-
-    SANITIZE_REQUEST {
-        string text
-        dict presidio_config
-    }
-
-    SANITIZE_RESPONSE {
-        string sanitized_text
-        uuid token_map_id PK
-        float processing_time_ms
-        int additional_occurrences
-    }
-
-    TOKEN_INFO {
-        string token
-        string original_value
-        string entity_type
-        int start
-        int end
-        float score
-    }
-
-    TOKEN_MAP_DATA {
-        uuid id PK
-        string original_text
-        datetime created_at
-        datetime expires_at
-    }
-
-    TOKEN_MAPPING {
-        string token PK
-        uuid token_map_id FK
-        string original_value
-        string entity_type
-        float score
-    }
-
-    DETOKENIZE_REQUEST {
-        uuid token_map_id FK
-        string text
-    }
-
-    DETOKENIZE_RESPONSE {
-        string detokenized_text
-        float processing_time_ms
-    }
-
-    TOKEN_UPDATE_REQUEST {
-        uuid token_map_id FK
-        list updates
-    }
-
-    MANUAL_TOKEN_REQUEST {
-        uuid token_map_id FK
-        string text_to_tokenize
-        string entity_type
-        int start
-        int end
-    }
-
-    REVERT_TOKEN_REQUEST {
-        uuid token_map_id FK
-        string token
-    }
+    Out -->|User copies or downloads| OS["Clipboard or files"]
+    OS -.->|User chooses to share| Provider["External provider"]
+    Provider -.->|User imports reply| UI
+    Restored -->|User copies or downloads| OS
 ```
 
 ## 🚀 Quick Start (Local Development)
@@ -295,7 +179,7 @@ For the easiest way to run RedactFlow, download and install the pre-built deskto
 
 ### Running in Development (Docker)
 
-If you wish to contribute to RedactFlow or run it in a Dockerized development environment, follow these steps.
+The development Compose file publishes ports without restricting them to loopback. Use synthetic data and check host exposure before starting.
 
 #### Prerequisites
 
@@ -342,7 +226,7 @@ docker compose down
 
     ```bash
     # Activate venv first (see Quick Start (Local Development))
-    uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+    uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
     ```
 
 2.  **Start the Frontend:**
@@ -433,12 +317,10 @@ graph TD;
 
 ## 🔒 Security Notes
 
-RedactFlow is designed with privacy and security in mind, operating entirely locally to ensure sensitive data never leaves your environment.
-
--   **Local-Only Operation:** All PII detection, anonymization, and detokenization processes occur on your local machine. Data is not transmitted to external servers or cloud services.
--   **In-Memory Token Mapping:** Token maps, which store the relationship between tokens and original PII, are kept in-memory and are temporary. They are not persisted to disk, further reducing the risk of data exposure.
--   **Microsoft Presidio:** Leverages Microsoft Presidio, an industry-standard library for PII detection and anonymization, providing robust and configurable PII handling capabilities.
--   **No External Data Storage:** RedactFlow does not store any user data or PII externally. All processing is ephemeral and confined to the application's runtime.
+- **Local processing depends on setup.** Obtain the software and model before working offline. Check the backend destination and listening interfaces. A hosted preview cannot establish offline operation. Use synthetic text there.
+- **Redaction is reversible and incomplete.** English detection can miss details or mark harmless text. Neither a blank findings list nor a successful export establishes anonymity.
+- **Maps are temporary.** The default lifetime is one hour. Manual additions and reverts can renew it. Expiry or backend restart prevents restoration with that map. There is no encrypted map backup in this workflow.
+- **Copies can outlive the session.** Logs, clipboard history, downloads and provider copies can persist. Closing the app does not guarantee secure erasure. See [what to check before relying on a build](PRIVACY.md).
 
 ## ❓ Troubleshooting
 
