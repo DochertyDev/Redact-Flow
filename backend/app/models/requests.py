@@ -50,8 +50,8 @@ class ManualTokenRequest(BaseModel):
     token_map_id: UUID = Field(..., description="The ID of the token map to update.")
     text_to_tokenize: str = Field(..., min_length=1, description="The exact text span to tokenize.")
     entity_type: str = Field(..., description="The entity type for the manual token (e.g., EMPLOYEE_ID).")
-    start: int = Field(..., ge=0, description="The start index of the text_to_tokenize in the original document.")
-    end: int = Field(..., ge=0, description="The end index of the text_to_tokenize in the original document.")
+    start: int = Field(..., strict=True, ge=0, description="Inclusive start in Unicode code points from the beginning of the original text.")
+    end: int = Field(..., strict=True, ge=0, description="Exclusive end in Unicode code points from the beginning of the original text.")
 
 
 class RevertTokenRequest(BaseModel):

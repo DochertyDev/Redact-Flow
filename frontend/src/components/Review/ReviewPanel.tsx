@@ -137,7 +137,7 @@ export const ReviewPanel: React.FC = () => {
   };
 
   const handleTokenClick = async (token: TokenInfo) => {
-    if (!tokenMapId || revertingToken) {
+    if (!currentDocument || !tokenMapId || revertingToken) {
       return; // Prevent multiple simultaneous reverts
     }
 
@@ -145,7 +145,7 @@ export const ReviewPanel: React.FC = () => {
     setError(null);
 
     try {
-      const response = await apiService.revertToken(tokenMapId, token.token);
+      const response = await apiService.revertToken(tokenMapId, token.token, currentDocument.text);
       
       // Update the state with the new sanitized text and tokens
       setSanitizedText(response.sanitized_text);

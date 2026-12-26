@@ -5,6 +5,7 @@ import { Button } from './Button';
 
 export const ManualTokenizationPopup: React.FC = () => {
   const {
+    currentDocument,
     popupState,
     closePopup,
     tokenMapId,
@@ -32,7 +33,7 @@ export const ManualTokenizationPopup: React.FC = () => {
   }, [popupState, manualEntityType, tokenMapId]);
 
   const handleManualTokenize = async () => {
-    if (!isFormValid()) {
+    if (!currentDocument || !isFormValid()) {
       setLocalError('Missing data for manual tokenization.');
       return;
     }
@@ -46,7 +47,8 @@ export const ManualTokenizationPopup: React.FC = () => {
         popupState!.text,
         manualEntityType,
         popupState!.start,
-        popupState!.end
+        popupState!.end,
+        currentDocument.text
       );
       setSanitizedText(response.sanitized_text);
       setTokens(response.tokens);
