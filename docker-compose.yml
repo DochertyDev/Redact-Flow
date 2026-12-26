@@ -6,7 +6,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - ./backend:/app
       - /app/venv # Exclude venv from host mount to prevent issues
@@ -22,14 +22,11 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     ports:
-      - "5173:5173"
+      - "127.0.0.1:5173:5173"
     volumes:
       - ./frontend:/app
-      - node_modules_volume:/app/node_modules
+      - /app/node_modules
     depends_on:
       - backend
     # Command is already defined in Dockerfile, but can be overridden here if needed
     # command: npm run dev -- --host 0.0.0.0
-
-volumes:
-  node_modules_volume:
