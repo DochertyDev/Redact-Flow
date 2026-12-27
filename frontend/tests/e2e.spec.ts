@@ -90,7 +90,9 @@ test('only the selected export restores and mismatches never yield partial outpu
   const file = await download;
   expect(file.suggestedFilename()).toBe('sanitized.txt');
   expect(await readFile(await file.path(), 'utf8')).toBe(first);
-  if (process.env.EXPORT_SCREENSHOT) await page.screenshot({ path: process.env.EXPORT_SCREENSHOT, fullPage: true });
+  if (process.env.EXPORT_SCREENSHOT) {
+    await page.getByRole('region', { name: 'Export review' }).screenshot({ path: process.env.EXPORT_SCREENSHOT });
+  }
   await click('Prepare another export');
   await expect(preview).not.toHaveText(first);
   const second = await preview.innerText();
@@ -113,6 +115,7 @@ test('only the selected export restores and mismatches never yield partial outpu
     await expect(copy).toBeDisabled();
     await expect(page.getByText(original, { exact: true })).toHaveCount(0);
     if (process.env.REPLY_SCREENSHOT && input === first + second) {
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
       await page.screenshot({ path: process.env.REPLY_SCREENSHOT, fullPage: true });
     }
   }
@@ -271,4 +274,51 @@ test('a suppressed restored download reports only a request and preserves the re
   }
   await click('Previous Step');
   await expect(page.locator('textarea')).toHaveValue(reply);
+});
+
+test('reconcile a reply without disclosing originals until exact restore', async ({ page }) => {
+  const payload = await prepare(page);
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async text => { document.body.dataset.copied = text; };
+  });
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  await click('Copy AI instruction only');
+  const instruction = await page.locator('body').getAttribute('data-copied');
+  expect(instruction).toContain('Preserve every');
+  expect(instruction).not.toMatch(/John|123|[a-f0-9]{32}/);
+  await expect(page.getByLabel('Outgoing text', { exact: true })).toHaveText(payload);
+  await click('Restore a reply');
+  await select(page);
+  await click('Switch to Paste Text');
+  const reply = page.getByLabel('AI reply');
+  const warning = page.getByRole('alert');
+  const changed = payload.replace('[RF:', '[rf:');
+  const fix = page.getByRole('button', { name: /Fix RF capitalization/ });
+  const share = page.getByRole('button', { name: 'Copy sensitive text' });
+  const ambiguous = changed + '\n' + payload.replace(':1]', ':01]');
+  await reply.fill(ambiguous);
+  await click('Detokenize');
+  await expect(warning).toContainText('Altered or incomplete: 2');
+  await expect(fix).toHaveCount(0);
+  await expect(reply).toHaveValue(ambiguous);
+  await reply.fill(changed);
+  const rejected = page.waitForResponse('**/api/detokenize');
+  await click('Detokenize');
+  expect(await (await rejected).text()).not.toMatch(/detokenized_text|John|123-45|\[rf:/);
+  await expect(fix).toBeVisible();
+  await expect(share).toBeDisabled();
+  if (process.env.REPAIR_SCREENSHOT) await page.screenshot({ path: process.env.REPAIR_SCREENSHOT, fullPage: true });
+  await fix.click();
+  await expect(reply).toHaveValue(payload);
+  await expect(share).toBeDisabled();
+  await expect(page.getByText(original, { exact: true })).toHaveCount(0);
+  await click('Detokenize');
+  await expect(page.getByText(original, { exact: true })).toBeVisible();
+  await reply.fill(payload.split(' ')[1]);
+  await click('Detokenize');
+  await expect(warning).toContainText('Unused placeholders: 2');
+  await expect(share).toBeEnabled();
+  await reply.fill(changed);
+  await expect(warning).toHaveCount(0);
+  await expect(share).toBeDisabled();
 });

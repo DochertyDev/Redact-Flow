@@ -6,21 +6,24 @@ import { Button } from '../common/Button';
 import { Card } from '../common/Card';
 
 import { readTextFile, downloadTextFile } from '../../utils/fileReader';
-import { apiService, ExportUnavailable, recoveryMessage, SessionExpired } from '../../services/api';
+import { apiService, ReplyMismatch, ExportUnavailable, recoveryMessage, SessionExpired } from '../../services/api';
 import { MAX_FILE_SIZE_BYTES } from '../../constants';
 
-// interface DetokenizationViewProps {
-//   // onProceed: () => void; // No longer needed
-// }
+import type { ReplyReport } from '../../types';
 
 export const DetokenizationView: React.FC = () => {
   const [namespace, selectExport] = useState('');
-  const { activeCopy, setSuccessMessage, exports, retainExports, tokenMapId, detokenizedText, llmOutput, isLoading, copyText, beginRequest, setLlmOutput, setDetokenizedText, setError, failReview, currentDocument, goToNextStep } = useAppStore();
+  const { activeCopy, setSuccessMessage, exports, retainExports, tokenMapId, detokenizedText, llmOutput, isLoading, copyText, beginRequest, setLlmOutput: updateReply, setDetokenizedText, setError, failReview, currentDocument, goToNextStep } = useAppStore();
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [pastedText, setPastedText] = useState<string>(llmOutput);
   const [errorFile, setErrorFile] = useState<string | null>(null);
   const [inputMode, setInputMode] = useState<'upload' | 'paste'>(llmOutput ? 'paste' : 'upload');
+  const [report, setReport] = useState<ReplyReport | null>(null);
+  const setLlmOutput = useCallback((text: string) => {
+    setReport(null);
+    updateReply(text);
+  }, [updateReply]);
   const MAX_CHAR_LIMIT = 3000000;
 
   const onDrop = useCallback(async (acceptedFiles: File[], fileRejections: FileRejection[]) => {
@@ -120,17 +123,19 @@ export const DetokenizationView: React.FC = () => {
   const handleDetokenize = async () => {
     if (!llmOutput || !tokenMapId || !namespace || isLoading) return;
 
+    setReport(null);
     setDetokenizedText('');
     const request = beginRequest();
     try {
       const response = await apiService.detokenize(tokenMapId, namespace, llmOutput);
       if (request.current()) {
-        if (response.replacements === 0) setError('No placeholders found. Nothing was restored. Check the reply and selected export.');
-        else setDetokenizedText(response.detokenized_text);
+        setReport(response.report);
+        if (response.replacements) setDetokenizedText(response.detokenized_text);
       }
     } catch (err: unknown) {
       if (!request.current()) return;
-      if (err instanceof SessionExpired) failReview(recoveryMessage(err));
+      if (err instanceof ReplyMismatch) setReport(err.report);
+      else if (err instanceof SessionExpired) failReview(recoveryMessage(err));
       else if (err instanceof ExportUnavailable) {
         retainExports(exports.filter(item => item.namespace !== namespace).map(item => item.namespace));
         selectExport('');
@@ -139,6 +144,17 @@ export const DetokenizationView: React.FC = () => {
     } finally {
       request.finish();
     }
+  };
+
+  // Stage a visible edit only. Require another exact server check before disclosure.
+  const repairPrefix = () => {
+    const fixed = llmOutput.replace(/\[[rR][fF]:([a-f0-9]{32}):[1-9][0-9]*\]/g,
+      (token, id) => id === namespace ? '[RF:' + token.slice(4) : token);
+    setSelectedFile(null);
+    setFileContent(null);
+    setInputMode('paste');
+    setPastedText(fixed);
+    setLlmOutput(fixed);
   };
 
   const canShare = !!detokenizedText && !!currentDocument && !isLoading && !activeCopy;
@@ -229,6 +245,7 @@ export const DetokenizationView: React.FC = () => {
           <div className="flex flex-col mb-4">
             <textarea
               disabled={isLoading}
+              aria-label="AI reply"
               value={pastedText}
               onChange={handlePastedTextChange}
               placeholder="Paste LLM output here..."
@@ -276,6 +293,22 @@ export const DetokenizationView: React.FC = () => {
             </Button>
           </div>
         </div>
+        {report && (!detokenizedText || report.unused > 0 || report.missing_repeats > 0) && (
+          <section role="alert" className="mb-4 rounded-lg border-l-4 border-orange-700 bg-orange-50 p-4 text-sm text-orange-950 space-y-2">
+            {report.first_line > 0 ? <>
+              <h3 className="font-bold">Nothing restored · Check line {report.first_line}</h3>
+              <p>Altered or incomplete: {report.altered} · Unknown or foreign: {report.unknown}</p>
+              {report.repairable > 0 && report.repairable === report.altered && !report.unknown ? <>
+                <p>Only the RF prefix changed case. Fix it, review the reply, then choose Detokenize again.</p>
+                <Button small variant="secondary" disabled={isLoading} onClick={repairPrefix}>
+                  Fix RF capitalization ({report.repairable})
+                </Button>
+              </> : <p>Compare the reply with the selected export. Correct the placeholders or request a new reply.</p>}
+            </> : <h3 className="font-bold">{detokenizedText ? 'Check for omissions' : 'No placeholders found. Check the selected export and reply.'}</h3>}
+            <p>Unused placeholders: {report.unused} · Missing repeats: {report.missing_repeats}</p>
+            {!!detokenizedText && <p>Only exact matches were restored. Verify that omissions were intentional before sharing.</p>}
+          </section>
+        )}
         <div className="rounded-lg bg-amber-50 border border-amber-400 text-amber-950 p-4 space-y-3">
           <p className="font-bold">Sensitive output</p>
           <p className="text-sm">Original values may be visible. Check the destination before sharing. Clipboard history may retain or sync this text.</p>

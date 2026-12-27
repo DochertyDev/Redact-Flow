@@ -151,7 +151,7 @@ for (const view of ['Sanitized', 'Detokenized']) {
     test(`${view} copy ${outcome} survives a previous map's deletion failure`, async ({ page }) => {
       const release = await switchWithPendingDelete(page);
       if (view === 'Detokenized') {
-        await page.route('**/api/detokenize', route => route.fulfill({ json: { replacements: 1, detokenized_text: 'new' } }));
+        await page.route('**/api/detokenize', route => route.fulfill({ json: { report: { altered: 0, unknown: 0, repairable: 0, first_line: 0, unused: 0, missing_repeats: 0 }, replacements: 1, detokenized_text: 'new' } }));
         await button(page, 'Next Step').click();
         await select(page);
         await button(page, 'Switch to Paste Text').click();

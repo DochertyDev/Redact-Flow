@@ -92,7 +92,17 @@ export interface DetokenizeRequest {
   text: string;
 }
 
+export interface ReplyReport {
+  altered: number;
+  unknown: number;
+  repairable: number;
+  first_line: number;
+  unused: number;
+  missing_repeats: number;
+}
+
 export interface DetokenizeResponse {
+  report: ReplyReport;
   replacements: number;
   detokenized_text: string;
 }

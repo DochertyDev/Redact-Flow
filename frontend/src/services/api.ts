@@ -1,6 +1,6 @@
 import axios, { AxiosInstance, AxiosError } from 'axios';
 import { PreparedExport, DetokenizeRequest, TokenUpdate, TokenUpdateRequest, PresidioConfig, BackendSanitizeResponse } from '../types';
-import { DetokenizeResponse, ErrorResponse, SanitizeResponse, TokenInfo } from '../types';
+import { ReplyReport, DetokenizeResponse, ErrorResponse, SanitizeResponse, TokenInfo } from '../types';
 
 // All ranges are half-open on the unmodified original document. Python and
 // the wire count Unicode code points. DOM ranges and JS slices count UTF-16 units.
@@ -13,6 +13,18 @@ function utf16Boundaries(text: string): number[] {
   }
   return boundaries;
 }
+
+// Mirror exports.py's _CANDIDATE when independently rebuilding literal gaps.
+// Python whitespace includes U+001C–001F and U+0085 but excludes U+FEFF.
+// Python decimal digits include non-ASCII scripts (only in the bare-ID rule).
+const space = String.raw`[\p{White_Space}\u001c-\u001f]`;
+const separator = String.raw`(?:${space}*[:：_-]|${space}+(?=[a-f0-9]{16}))`;
+const literalCandidate = new RegExp([
+  String.raw`[\[［{<]${space}*r${space}*f${separator}[^\[\]［］}>\r\n]*[\]］}>]?`,
+  String.raw`\[[^\[\]\r\n]+_[0-9]+\]`,
+  String.raw`rf${separator}${space}*[a-f0-9]{16,}`,
+  String.raw`[a-f0-9]{32}${space}*[:：_-]${space}*\p{Nd}+`,
+].join('|'), 'giu');
 
 const mapIdPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 
@@ -121,6 +133,21 @@ export class SessionExpired extends Error {}
 export class ExportUnavailable extends Error {}
 class RequestFailure extends Error {}
 
+function validReport(value: unknown): value is ReplyReport {
+  if (!value || typeof value !== 'object') return false;
+  const data = value as Record<string, unknown>;
+  return ['altered', 'unknown', 'repairable', 'first_line', 'unused', 'missing_repeats']
+    .every(key => typeof data[key] === 'number' && Number.isSafeInteger(data[key]) && data[key] >= 0);
+}
+
+export class ReplyMismatch extends Error {
+  report: ReplyReport;
+  constructor(report: ReplyReport) {
+    super();
+    this.report = report;
+  }
+}
+
 export function recoveryMessage(error: unknown) {
   if (error instanceof SessionExpired) {
     return 'The session expired or is unavailable. Sanitize the original again and review all redactions. The old reply cannot be restored with a new map.';
@@ -163,6 +190,9 @@ class ApiService {
           throw new ExportUnavailable();
         }
         if (code === 'INVALID_REPLY') {
+          if (response.status === 409 && validReport(response.data.details)) {
+            throw new ReplyMismatch(response.data.details);
+          }
           throw new RequestFailure('Check the selected export and use a reply containing intact placeholders from that export only.');
         }
         if (code === 'INVALID_REQUEST' || response.status === 422) {
@@ -213,7 +243,7 @@ class ApiService {
       if (!ids.has(value)) ids.set(value, ids.size + 1);
       return '[RF:' + data.namespace + ':' + ids.get(value) + ']';
     }
-    const gap = (value: string) => value.replace(/\[RF:[^[\]\r\n]*\]?|\[[^[\]\r\n]+_[0-9]+\]/gi, encode);
+    const gap = (value: string) => value.replace(literalCandidate, encode);
     let cursor = 0;
     const parts = [];
     for (const token of tokens) {
@@ -228,7 +258,8 @@ class ApiService {
   public async detokenize(tokenMapId: string, namespace: string, llm_output: string): Promise<DetokenizeResponse> {
     const requestBody: DetokenizeRequest = { token_map_id: tokenMapId, namespace, text: llm_output };
     const response = await this.api.post<DetokenizeResponse>('/detokenize', requestBody);
-    if (!Number.isSafeInteger(response.data.replacements) || response.data.replacements < 0 ||
+    if (!validReport(response.data.report) || response.data.report.altered || response.data.report.unknown ||
+        !Number.isSafeInteger(response.data.replacements) || response.data.replacements < 0 ||
         typeof response.data.detokenized_text !== 'string' || !response.data.detokenized_text) {
       throw new Error('Incomplete restoration response.');
     }

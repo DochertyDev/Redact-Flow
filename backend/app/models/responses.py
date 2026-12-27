@@ -3,6 +3,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.services.exports import Report
+
 
 class TokenInfo(BaseModel):
     """
@@ -35,6 +37,7 @@ class DetokenizeResponse(BaseModel):
     Response model for text detokenization.
     """
 
+    report: Report
     replacements: int
     detokenized_text: str = Field(..., description="The text with tokens replaced by original PII.")
     processing_time_ms: float = Field(..., description="Time taken for detokenization in milliseconds.")

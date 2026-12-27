@@ -235,3 +235,62 @@ for (const scenario of ['deleted', 'expired', 'evicted', 'offline', 'invalid', '
     expect(await page.locator('body').getAttribute('data-shared')).toBeNull();
   });
 }
+
+test('reserved literals survive approval, file handoff and exact restoration', async ({ page }) => {
+  const literals = [
+    '[RF:example:1]', '［RF:example:1］', '{RF:example:1}', '<R\u0085f ：example>',
+    '[ID_1]', 'RF:abcdefabcdefabcd', 'abcdefabcdefabcdefabcdefabcdefab:٣', '［RF:example:1］',
+  ];
+  const prefix = '  🧭 e\u0301\t\r\n';
+  const source = prefix + literals.join('  ') + '\rcontact@example.com\n ';
+  await scan(page, source);
+  await page.getByLabel('Mask all highlighted matches').check();
+  const prepared = page.waitForResponse('**/api/exports');
+  await button(page, 'Prepare export').click();
+  const response = await prepared;
+  expect(response.status()).toBe(200);
+  const { namespace, payload } = await response.json();
+  const token = (n: number) => '[RF:' + namespace + ':' + n + ']';
+  expect(payload).toBe(prefix + [1, 2, 3, 4, 5, 6, 7, 2].map(token).join('  ') + '\r' + token(8) + '\n ');
+  const preview = page.getByLabel('Outgoing text', { exact: true });
+  await expect(preview).toBeVisible();
+  expect(await preview.textContent()).toBe(payload);
+  const save = button(page, 'Download Sanitized File');
+  await expect(save).toBeDisabled();
+  await approval(page).check();
+  const outgoing = page.waitForEvent('download');
+  await save.click();
+  const bytes = await readFile(await (await outgoing).path());
+  expect(bytes).toEqual(Buffer.from(payload));
+  await button(page, 'Restore a reply').click();
+  await page.getByRole('combobox').selectOption(namespace);
+  const upload = page.locator('input[type=file]');
+  const restore = button(page, 'Detokenize');
+  const download = button(page, 'Download sensitive file');
+  for (const bad of ['{RF:broken}', '[RF:' + (namespace[0] === 'a' ? 'b' : 'a').repeat(32) + ':1]']) {
+    await upload.setInputFiles({ name: 'reply.txt', mimeType: 'text/plain', buffer: Buffer.from(token(8) + '\r\r' + bad) });
+    await restore.click();
+    await expect(page.getByRole('alert')).toContainText('Nothing restored · Check line 3');
+    await expect(download).toBeDisabled();
+    await button(page, 'Remove').click();
+  }
+  await upload.setInputFiles({ name: 'reply.txt', mimeType: 'text/plain', buffer: bytes });
+  await restore.click();
+  const restored = page.waitForEvent('download');
+  await download.click();
+  expect(await readFile(await (await restored).path())).toEqual(Buffer.from(source));
+});
+
+test('reserved literals cannot bypass independent outgoing verification', async ({ page }) => {
+  await scan(page, '  ［RF:example:1］ {RF:example:1}  ');
+  await page.route('**/api/exports', async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    await route.fulfill({ response, json: { ...data, payload: data.payload.trimEnd() } });
+  });
+  await button(page, 'Prepare export').click();
+  await expect(page.getByRole('alert')).toContainText('Processing failed');
+  await expect(page.getByLabel('Outgoing text', { exact: true })).toHaveCount(0);
+  await expect(approval(page)).toBeDisabled();
+  await expect(button(page, 'Download Sanitized File')).toBeDisabled();
+});
