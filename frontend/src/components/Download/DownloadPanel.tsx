@@ -5,14 +5,14 @@ import { Card } from '../common/Card';
 import { FileText, RotateCcw } from 'lucide-react';
 
 export const DownloadPanel: React.FC = () => {
-  const { resetState, successMessage } = useAppStore();
+  const { resetState } = useAppStore();
 
   return (
     <Card className="p-8 max-w-2xl mx-auto mt-10 text-center animate-fade-in">
       <FileText className="mx-auto text-gray-600 mb-6" size={64} />
-      <div role="status">
-        <h2 className="text-2xl font-bold text-gray-800 mb-4">{successMessage}</h2>
-        <p className="text-gray-600">Use Previous Step to return to your reply before starting over.</p>
+      <div>
+        <h2 className="text-2xl font-bold text-gray-800 mb-4">Keep your reply or start over?</h2>
+        <p className="text-gray-600">Previous Step returns to your reply. Choose the matching export and restore again to see the preview. Start Over clears this session and requests deletion of its token map.</p>
       </div>
 
       <div className="mt-8 flex justify-center">
