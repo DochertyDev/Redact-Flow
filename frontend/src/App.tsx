@@ -78,8 +78,8 @@ function App() {
       ),
     },
     4: {
-      header: "Great Work!",
-      description: <p className="text-gray-600">That wasn't so bad... was it?</p>,
+      header: "Restored text",
+      description: <p className="text-gray-600">Starting over clears the current session. Keep your original and check your copy or download first.</p>,
       centered: true,
     },
   };

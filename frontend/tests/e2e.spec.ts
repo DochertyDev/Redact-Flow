@@ -50,7 +50,7 @@ test('detokenize, download the restored document and start over', async ({ page 
   expect(file.suggestedFilename()).toBe('restored.txt');
   expect(await readFile(await file.path(), 'utf8')).toBe(original);
 
-  await expect(page.getByText('Process Complete!')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Sensitive download requested' })).toBeVisible();
   await expect(page.getByText(original, { exact: true })).not.toBeVisible();
   await expect(page.getByRole('button', { name: 'Download Final File' })).not.toBeVisible();
   const startOver = page.getByRole('button', { name: 'Start Over' });
@@ -240,4 +240,35 @@ test('failed retention check withdraws preview and later success prunes stale ch
   await prepare(page);
   await next.click();
   await expect(page.getByRole('option')).toHaveCount(2);
+});
+
+test('a suppressed restored download reports only a request and preserves the reply', async ({ page }) => {
+  const reply = await prepare(page);
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  await click('Next Step');
+  await select(page);
+  await click('Switch to Paste Text');
+  await page.locator('textarea').fill(reply);
+  await click('Detokenize');
+  await page.evaluate(() => {
+    document.addEventListener('click', event => {
+      if (event.target instanceof HTMLAnchorElement && event.target.download) {
+        event.preventDefault();
+        document.body.dataset.suppressed = event.target.download;
+      }
+    });
+  });
+  await click('Download sensitive file');
+  await expect(page.locator('body')).toHaveAttribute('data-suppressed', 'restored.txt');
+  await expect(page.getByRole('heading', { name: 'Sensitive download requested' })).toBeVisible();
+  await expect(page.getByRole('status')).toContainText('Check your browser');
+  await expect(page.getByText(/Great Work|Process Complete|successfully saved/i)).toHaveCount(0);
+  if (process.env.REVIEW_SHOTS) {
+    for (const width of [1366, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.screenshot({ path: process.env.REVIEW_SHOTS + '/request-' + width + '.png', animations: 'disabled', fullPage: true });
+    }
+  }
+  await click('Previous Step');
+  await expect(page.locator('textarea')).toHaveValue(reply);
 });

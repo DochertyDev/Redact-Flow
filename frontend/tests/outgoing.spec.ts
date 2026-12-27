@@ -48,9 +48,24 @@ test('only approved plain text reaches the clipboard and file, including whitesp
   await page.evaluate(() => {
     navigator.clipboard.writeText = async text => { document.body.dataset.copied = text; };
   });
+  // Starting verification clears the previous denial before any clipboard write.
+  const release = Promise.withResolvers<void>();
+  const verified = Promise.withResolvers<void>();
+  await page.route('**/api/exports/retained', async route => {
+    const response = await route.fetch();
+    verified.resolve();
+    await release.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
   await copy.click();
+  await verified.promise;
   await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(await page.locator('body').getAttribute('data-copied')).toBeNull();
+  await expect(save).toBeDisabled();
+  release.resolve();
+  await expect(page.getByRole('status')).toContainText('Sanitized text copied to clipboard!');
   expect(await page.locator('body').getAttribute('data-copied')).toBe(payload);
+  await expect(page.getByRole('alert')).toHaveCount(0);
   const download = page.waitForEvent('download');
   await save.click();
   const file = await download;

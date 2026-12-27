@@ -95,7 +95,7 @@ export function OutgoingReview({ prepare }: { prepare: () => void }) {
       <div className="border-t border-emerald-200 p-5 grid lg:grid-cols-[1fr_22rem] gap-5">
         <div className="min-w-0">
           <h3 className="font-bold text-lg mb-2">Outgoing plain text</h3>
-          {prepared && !isLoading ? <>
+          {isLoading ? <p aria-live="polite">Checking export availability…</p> : prepared ? <>
             <pre ref={preview} tabIndex={0} aria-label="Outgoing text"
               className="scroll-mt-28 max-h-[60vh] overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] border-l-4 border-emerald-700 p-4 bg-emerald-50 font-sans text-base leading-7">{prepared.payload}</pre>
             <p className="mt-2 text-gray-600 break-all">sanitized.txt · Revision {prepared.revision} · {prepared.namespace}</p>
