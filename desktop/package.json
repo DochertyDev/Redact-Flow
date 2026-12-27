@@ -5,7 +5,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test build.test.js",
+    "test": "node --test build.test.js backend.test.js",
     "test:runtime": "install-electron && node --test runtime.test.js",
     "build": "node build.js",
     "pack": "npm run build && electron-builder --dir",
@@ -28,6 +28,7 @@
     },
     "files": [
       "main.js",
+      "backend.js",
       "preload.js",
       "renderer/**/*",
       "backend/**/*"
