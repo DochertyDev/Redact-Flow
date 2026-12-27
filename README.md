@@ -58,6 +58,7 @@ RedactFlow
 2. Compare the original and proposed redactions. Mark missed details manually and check the entire result. Repeated placeholders link mentions, and context can still identify people.
 3. Confirm the masks and any reverted text you want to keep visible. Choose **Prepare export**. Review and approve the full outgoing text even if nothing was detected, then use Copy or Download (`sanitized.txt`). The editable review uses internal labels that cannot restore a reply. You decide whether to send anything to an external service.
 4. Select the matching export by revision and the identifier shown in its placeholders. Paste or load the reply and choose **Detokenize**. Verify the sensitive preview before copying or downloading (`restored.txt`). This requires intact placeholders and the matching live map. Keep your original.
+5. Copy and Download leave the result visible. Check your browser for download completion. **Finish** hides the preview. Use **Previous Step** to recover the reply or **Start Over** to clear the session and request deletion of its token map.
 
 ### Architecture and Data Flow
 
@@ -282,13 +283,26 @@ and `npm ci --prefix desktop`, then change to `desktop`.
   that build before Electron Builder. The builder copies the backend directory
   separately into `resources/backend`. The desktop build does not use `desktop/web`.
 
+The bundled backend must be a console build with piped stdout available.
+Electron hides its window. Run `backend/test-backend.ps1` to check a prepared
+Windows backend before packaging. Rebuild both components together. The child
+keeps an OS-assigned loopback socket and reports readiness and a per-launch
+credential over stdout. Do not log or redirect that stream to disk. No handoff
+file is needed in the installation or Electron profile. Normal Electron
+profile storage still needs a writable user account. Restart the application
+if the backend stops. Closing the last window ends the session on all platforms.
+
+For standalone web development use the Uvicorn command above. The browser
+API setting does not configure the packaged renderer.
+
 #### Linux desktop runtime smoke test
 
 After both clean npm installs above, run `npm run build --prefix frontend`
 and `npm run test:runtime --prefix desktop` from the repository root on a
 Linux x64 host with Chromium sandbox support. The test uses Electron Builder
 in a temporary directory, the built renderer and a synthetic child process.
-It checks isolated preload access, port delivery and shutdown. It does not
+It checks isolated preload access, a synthetic scan after reload with a
+read-only backend directory and stale port file, and shutdown. It does not
 exercise the Windows installer or Python backend.
 
 ## 🛠️ Technologies Used
