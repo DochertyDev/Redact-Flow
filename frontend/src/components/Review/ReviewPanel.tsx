@@ -261,6 +261,10 @@ export const ReviewPanel: React.FC = () => {
         </div>
         <aside className="review-controls" aria-label="Review actions">
           <div className="review-bar">
+            {isLoading && !sanitizedText && window.electron && <button onClick={() => {
+              failReview('Scan cancelled. Your original is still here.');
+              void window.electron?.cancel().catch(() => setError('Could not confirm cancellation. Close the app before continuing.'));
+            }}>Cancel scan</button>}
             {!sanitizedText ? <button className="review-primary" onClick={handleSanitize} disabled={!currentDocument || isLoading}>
               <ScanText size={18} />{isLoading ? 'Scanning…' : 'Sanitize'}
             </button> : <>

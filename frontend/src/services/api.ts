@@ -172,12 +172,18 @@ function validNamespaces(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id));
 }
 
+const commands = {
+  '/health': 'health', '/sanitize': 'scan', '/session/status': 'status',
+  '/tokens/manual': 'manual', '/tokens/revert': 'revert', '/tokens/update': 'confirm',
+  '/exports': 'prepare', '/exports/retained': 'retained', '/detokenize': 'restore',
+} as const;
+type Command = typeof commands[keyof typeof commands] | 'discard';
+type Bridge = Record<Command, (body: string) => Promise<{status: number; data: unknown} | null>> & {
+  cancel: () => Promise<null>;
+  onLoss: (listener: () => void) => () => void;
+};
 declare global {
-  interface Window {
-    electron?: {
-      getBackendSession: () => Promise<{ port: number; token: string } | null>;
-    };
-  }
+  interface Window { electron?: Bridge }
 }
 
 class ApiService {
@@ -191,20 +197,21 @@ class ApiService {
       },
     });
     if (typeof window !== 'undefined' && (window.location.protocol === 'file:' || window.electron)) {
-      // Resolve on every request, including the first request after reload.
-      // A missing preload or stopped child must never select the web API.
-      this.api.interceptors.request.use(async config => {
-        const session = await window.electron?.getBackendSession();
-        if (!session || !Number.isInteger(session.port) || session.port < 1 || session.port > 65535 ||
-            typeof session.token !== 'string' || !/^[a-f0-9]{64}$/.test(session.token)) {
-          throw new Error('Desktop backend unavailable.');
-        }
-        config.baseURL = `http://127.0.0.1:${session.port}/api`;
-        config.headers.set('X-RedactFlow-Session', session.token);
-        config.adapter = 'fetch';
-        config.fetchOptions = { redirect: 'error' };
-        return config;
-      });
+      // Preserve the same response checks and domain errors in both clients.
+      // file: is always desktop, including if preload fails to initialize.
+      this.api.defaults.adapter = async config => {
+        const path = config.url ?? '';
+        const id = path.slice('/tokens/'.length);
+        const discard = config.method === 'delete' && path.startsWith('/tokens/') && mapIdPattern.test(id);
+        if (!discard && !Object.hasOwn(commands, path)) throw new Error('Unavailable');
+        const op: Command = discard ? 'discard' : commands[path as keyof typeof commands];
+        const body = discard ? JSON.stringify({ token_map_id: id }) : config.data ?? '{}';
+        const result = await window.electron?.[op](body);
+        if (!result) throw new Error('Unavailable');
+        const response = { ...result, config, headers: {}, statusText: '' };
+        if (result.status !== 200) throw new AxiosError('Rejected', undefined, config, undefined, response);
+        return response;
+      };
     } else if (typeof window !== 'undefined') {
       this.api.defaults.baseURL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8000/api';
     }
@@ -214,6 +221,9 @@ class ApiService {
         // Only use the server envelope to select local, fixed recovery text.
         const response = error.response;
         if (!response) {
+          if (typeof window !== 'undefined' && (window.location.protocol === 'file:' || window.electron)) {
+            throw new RequestFailure('Local processing stopped. Scan again to start a new session.');
+          }
           throw new RequestFailure('Check that the backend is running and try again.');
         }
         const { code, message } = response.data ?? {};
@@ -258,6 +268,15 @@ class ApiService {
       if (typeof id === 'string' && mapIdPattern.test(id)) throw new InvalidScan(id);
       throw error;
     }
+  }
+
+  public async sessionStatus(tokenMapId: string) {
+    const { data } = await this.api.post('/session/status', { token_map_id: tokenMapId }, { timeout: 5000 });
+    if (!Number.isSafeInteger(data?.revision) || data.revision < 1 ||
+        !Number.isSafeInteger(data.expires_in_ms) || data.expires_in_ms < 0 || !validNamespaces(data.retained)) {
+      throw new Error('Invalid session status.');
+    }
+    return data as { revision: number; expires_in_ms: number; retained: string[] };
   }
 
   public async retainedExports(tokenMapId: string): Promise<string[]> {
