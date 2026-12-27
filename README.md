@@ -247,6 +247,11 @@ requires `backend/backend.spec`, which is ignored and absent. The PowerShell
 script also uses a hard-coded checkout path and deletes previous build outputs.
 Do not run it as a clean-clone setup step.
 
+Use Node.js 24.22.3 as in CI for desktop tooling. Electron 45.8.2 requires
+Node.js 22.12 or newer. The first development launch may download Electron
+separately from `npm ci`. Run `npx --no-install install-electron` from
+`desktop` to fetch it in advance. Builder can also download packaging assets.
+
 For a Windows build with a separately prepared, trusted backend from the same
 revision, place the **entire** PyInstaller output directory at
 `backend/dist/redactflow-backend/`, including `redactflow-backend.exe` and
@@ -259,6 +264,15 @@ and `npm ci --prefix desktop`, then change to `desktop`.
 - `npm run pack` (unpacked) and `npm run dist:win` (Windows installer) each run
   that build before Electron Builder. The builder copies the backend directory
   separately into `resources/backend`. The desktop build does not use `desktop/web`.
+
+#### Linux desktop runtime smoke test
+
+After both clean npm installs above, run `npm run build --prefix frontend`
+and `npm run test:runtime --prefix desktop` from the repository root on a
+Linux x64 host with Chromium sandbox support. The test uses Electron Builder
+in a temporary directory, the built renderer and a synthetic child process.
+It checks isolated preload access, port delivery and shutdown. It does not
+exercise the Windows installer or Python backend.
 
 ## 🛠️ Technologies Used
 

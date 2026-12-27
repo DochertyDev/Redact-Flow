@@ -6,6 +6,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test build.test.js",
+    "test:runtime": "install-electron && node --test runtime.test.js",
     "build": "node build.js",
     "pack": "npm run build && electron-builder --dir",
     "dist": "npm run build && electron-builder",
@@ -16,7 +17,7 @@
   "author": "RedactFlow",
   "license": "MIT",
   "devDependencies": {
-    "electron": "^28.0.0",
+    "electron": "45.8.2",
     "electron-builder": "^24.9.1"
   },
   "build": {

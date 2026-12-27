@@ -4,5 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 // ipcRenderer without exposing the entire object
 contextBridge.exposeInMainWorld('electron', {
   getBackendPort: () => ipcRenderer.invoke('get-backend-port'),
-  onBackendPort: (callback) => ipcRenderer.on('backend-port', (event, port) => callback(port))
+  onBackendPort: (callback) => {
+    ipcRenderer.on('backend-port', (_event, port) => callback(port));
+  }
 });
