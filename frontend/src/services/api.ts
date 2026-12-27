@@ -178,7 +178,7 @@ class ApiService {
         'Content-Type': 'application/json',
       },
     });
-    if (window.location.protocol === 'file:' || window.electron) {
+    if (typeof window !== 'undefined' && (window.location.protocol === 'file:' || window.electron)) {
       // Resolve on every request, including the first request after reload.
       // A missing preload or stopped child must never select the web API.
       this.api.interceptors.request.use(async config => {
@@ -193,7 +193,7 @@ class ApiService {
         config.fetchOptions = { redirect: 'error' };
         return config;
       });
-    } else {
+    } else if (typeof window !== 'undefined') {
       this.api.defaults.baseURL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8000/api';
     }
     this.api.interceptors.response.use(
@@ -229,6 +229,11 @@ class ApiService {
         throw new RequestFailure('The backend could not complete the request. Try again.');
       }
     );
+  }
+
+  // Node-based contract tests supply their own loopback server.
+  public setBaseURL(baseURL: string) {
+    if (typeof window === 'undefined') this.api.defaults.baseURL = baseURL;
   }
 
   public async sanitize(text: string, config?: PresidioConfig): Promise<SanitizeResponse> {
