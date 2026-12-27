@@ -4,7 +4,7 @@ import { FileText, UploadCloud, XCircle, Download, WandSparkles, Type, Upload, C
 import { useAppStore } from '../../store/useAppStore';
 import { Button } from '../common/Button';
 import { Card } from '../common/Card';
-import { Tooltip } from '../common/Tooltip';
+
 import { readTextFile, downloadTextFile } from '../../utils/fileReader';
 import { apiService, ExportUnavailable, recoveryMessage, SessionExpired } from '../../services/api';
 import { MAX_FILE_SIZE_BYTES } from '../../constants';
@@ -15,7 +15,7 @@ import { MAX_FILE_SIZE_BYTES } from '../../constants';
 
 export const DetokenizationView: React.FC = () => {
   const [namespace, selectExport] = useState('');
-  const { exports, retainExports, tokenMapId, detokenizedText, llmOutput, isLoading, copyText, beginRequest, setLlmOutput, setDetokenizedText, setError, failReview, currentDocument, goToNextStep } = useAppStore();
+  const { activeCopy, setSuccessMessage, exports, retainExports, tokenMapId, detokenizedText, llmOutput, isLoading, copyText, beginRequest, setLlmOutput, setDetokenizedText, setError, failReview, currentDocument, goToNextStep } = useAppStore();
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [pastedText, setPastedText] = useState<string>(llmOutput);
@@ -141,15 +141,23 @@ export const DetokenizationView: React.FC = () => {
     }
   };
 
+  const canShare = !!detokenizedText && !!currentDocument && !isLoading && !activeCopy;
   const handleDownloadDetokenized = () => {
-    if (detokenizedText && currentDocument) {
-      downloadTextFile(detokenizedText, `detokenized_${currentDocument.filename}`);
-      goToNextStep(); // Automatically move to download step
+    if (!canShare) return;
+    try {
+      downloadTextFile(detokenizedText, 'restored.txt');
+      goToNextStep();
+      setSuccessMessage('Sensitive download requested. Check your browser for completion.');
+    } catch {
+      setError('Could not start the download. Check your browser and try again.');
     }
   };
 
   const handleCopyDetokenized = () => {
-    if (detokenizedText) void copyText(detokenizedText, goToNextStep);
+    if (canShare) void copyText(detokenizedText, () => {
+      goToNextStep();
+      setSuccessMessage('Sensitive restored text copied to clipboard.');
+    });
   };
 
   return (
@@ -169,8 +177,8 @@ export const DetokenizationView: React.FC = () => {
         <p>Only the last 10 exports in this live session are kept. Reset, expiry or restart makes them unavailable.</p>
         <p>Check the sensitive result carefully. A model can move valid placeholders into the wrong context.</p>
       </div>
-      <div className="flex flex-col md:flex-row gap-6 px-6">
-      <Card className="flex-1 p-6 flex flex-col min-h-[450px]">
+      <div className="flex flex-col md:flex-row gap-6 md:px-6">
+      <Card className="flex-1 min-w-0 p-6 flex flex-col min-h-[450px]">
         
         <div className="flex justify-center mb-4">
           <Button disabled={isLoading} onClick={toggleInputMode} variant="secondary" small>
@@ -252,9 +260,9 @@ export const DetokenizationView: React.FC = () => {
         </div>
       </Card>
 
-      <Card className="flex-1 p-6 flex flex-col min-h-[450px]">
-        <div className="flex justify-between items-center mb-4">
-          <h2 className="text-xl font-bold text-gray-800">Detokenized Document Preview</h2>
+      <Card className="flex-1 min-w-0 p-6 flex flex-col min-h-[450px]">
+        <div className="flex justify-between items-center mb-4 flex-wrap gap-2">
+          <h2 className="text-xl font-bold text-gray-800">Restored text</h2>
           <div className="flex items-center gap-2">
             <Button onClick={handleDetokenize} loading={isLoading} disabled={!namespace || !llmOutput || !tokenMapId || isLoading}>
               {isLoading ? (
@@ -266,23 +274,25 @@ export const DetokenizationView: React.FC = () => {
               </>
             )}
             </Button>
-            <Tooltip content="Copy Detokenized Text">
-              <Button aria-label="Copy Detokenized Text" onClick={handleCopyDetokenized} disabled={!detokenizedText || !currentDocument} className="!p-3">
-                <Copy size={20} />
-              </Button>
-            </Tooltip>
-            <Tooltip content="Download Detokenized File">
-              <Button aria-label="Download Detokenized File" onClick={handleDownloadDetokenized} disabled={!detokenizedText || !currentDocument} className="!p-3">
-                <Download size={20} />
-              </Button>
-            </Tooltip>
           </div>
         </div>
-                <div className="glass-panel p-4 rounded-lg overflow-auto text-gray-700 whitespace-pre-wrap h-96">
-                  {detokenizedText || 'Detokenized content will appear here after processing.'}
-                </div>
-              </Card>
-            </div>
+        <div className="rounded-lg bg-amber-50 border border-amber-400 text-amber-950 p-4 space-y-3">
+          <p className="font-bold">Sensitive output</p>
+          <p className="text-sm">Original values may be visible. Check the destination before sharing. Clipboard history may retain or sync this text.</p>
+          <div tabIndex={0} className="glass-panel p-4 rounded-lg overflow-auto text-gray-700 whitespace-pre-wrap max-h-96 [overflow-wrap:anywhere]">
+            {detokenizedText || 'Restored text will appear here.'}
           </div>
-          );
-        };
+          <div className="flex gap-2 flex-wrap">
+            <Button small onClick={handleCopyDetokenized} disabled={!canShare} variant="secondary">
+              <Copy className="mr-2" size={16} />Copy sensitive text
+            </Button>
+            <Button small onClick={handleDownloadDetokenized} disabled={!canShare} variant="secondary">
+              <Download className="mr-2" size={16} />Download sensitive file
+            </Button>
+          </div>
+        </div>
+      </Card>
+      </div>
+    </div>
+  );
+};

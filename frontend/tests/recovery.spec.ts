@@ -82,12 +82,12 @@ test('editing, retrying and expiry invalidate restored output', async ({ page })
   await button(page, 'Switch to Paste Text').click();
   await page.locator('textarea').fill(payload);
   const restore = button(page, 'Detokenize');
-  const download = button(page, 'Download Detokenized File');
+  const download = button(page, 'Download sensitive file');
   await restore.click();
   await expect(download).toBeEnabled();
   await page.locator('textarea').fill('reply ' + payload);
   await expect(download).toBeDisabled();
-  await expect(button(page, 'Copy Detokenized Text')).toBeDisabled();
+  await expect(button(page, 'Copy sensitive text')).toBeDisabled();
   await restore.click();
   await expect(download).toBeEnabled();
   // Delete this synthetic map to exercise the actual missing/expired response.
@@ -174,7 +174,7 @@ test('overlapping reads cannot replace a newer reply during restoration', async 
   await page.evaluate(() => window.dispatchEvent(new Event('older.txt')));
   await expect.soft(button(page, 'Detokenizing...')).toBeDisabled();
   release();
-  await expect(button(page, 'Download Detokenized File')).toBeEnabled();
+  await expect(button(page, 'Download sensitive file')).toBeEnabled();
   await expect(page.getByText('older.txt', { exact: true })).toHaveCount(0);
 });
 
@@ -279,6 +279,8 @@ test('a manual response cannot reuse a retired placeholder for a different value
   await page.getByText('[EMAIL_ADDRESS_1]', { exact: true }).first().click();
   const source = page.locator('.glass-panel.cursor-text');
   await expect(source.locator('.token-highlight')).toHaveCount(0);
+  await expect(button(page, 'Prepare export')).toBeDisabled();
+  await page.getByLabel('Keep all listed text visible').check();
   await prepare(page);
   await page.route('**/api/tokens/manual', async route => {
     const response = await route.fetch();

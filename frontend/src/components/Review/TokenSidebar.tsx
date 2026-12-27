@@ -41,22 +41,22 @@ export const TokenSidebar: React.FC<TokenSidebarProps> = ({
     <div
       className={`glass-card shadow-lg transition-all duration-300 ease-in-out overflow-hidden rounded-l-lg h-full relative ${className}`}
     >
-      <Card className="h-full flex flex-col p-4 rounded-l-lg bg-white/80 max-h-full">
+      <Card className="h-full flex flex-col !p-3 rounded-l-lg bg-white/80 max-h-full">
         {isOpen ? (
           <div className="flex flex-col">
             <div className="flex justify-between items-center mb-4"> {/* Adjusted mb-4 for alignment */}
               <h2 className="text-xl font-bold text-gray-800">Detected Tokens ({uniqueTokens.length})</h2> {/* Removed mt-2 */}
-              <Button onClick={onToggle} small variant="secondary" className="!p-2">
+              <Button aria-label={isOpen ? "Hide detected tokens" : "Show detected tokens"} onClick={onToggle} small variant="secondary" className="!p-2">
                 <ChevronRight size={20} />
               </Button>
             </div>
           </div>
         ) : (
-          <div className="flex flex-col items-center justify-start h-full w-full pt-4"> {/* Adjusted justify-start and pt-4 */}
-            <Button onClick={onToggle} small variant="secondary" className="!p-2 mb-4"> {/* Button at the top */}
+          <div className="flex items-center justify-start gap-2 lg:flex-col h-full w-full"> {/* Adjusted justify-start and pt-4 */}
+            <Button aria-label={isOpen ? "Hide detected tokens" : "Show detected tokens"} onClick={onToggle} small variant="secondary" className="!p-2"> {/* Button at the top */}
               <ChevronLeft size={20} />
             </Button>
-            <span className="text-gray-600 font-bold text-lg writing-mode-vertical-lr rotate-180">Detected Tokens ({uniqueTokens.length})</span>
+            <span className="text-gray-600 font-bold text-lg lg:[writing-mode:vertical-lr] lg:rotate-180">Detected Tokens ({uniqueTokens.length})</span>
             <div className="flex-grow"></div> {/* Spacer to push content up */}
           </div>
         )}
@@ -72,7 +72,7 @@ export const TokenSidebar: React.FC<TokenSidebarProps> = ({
                   
                   return (
                     <li key={index} className="flex justify-between items-center glass-panel p-3 rounded-lg">
-                      <div className="text-sm">
+                      <div className="text-sm min-w-0 [overflow-wrap:anywhere]">
                         <p className="text-gray-800 font-medium">
                           {tokenInfo.token} 
                           {count > 1 && (

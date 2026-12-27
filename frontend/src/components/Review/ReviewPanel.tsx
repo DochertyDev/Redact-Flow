@@ -1,4 +1,4 @@
-import { downloadTextFile } from '../../utils/fileReader';
+import { OutgoingReview } from './OutgoingReview';
 import { TokenHighlight } from '../Sanitize/TokenHighlight';
 import { TokenSidebar } from './TokenSidebar';
 import { Toast } from '../common/Toast';
@@ -6,11 +6,10 @@ import React, { useState, useRef, useMemo } from 'react';
 import { retireMap, useAppStore } from '../../store/useAppStore';
 import { Card } from '../common/Card';
 import { Button } from '../common/Button';
-import { Tooltip } from '../common/Tooltip';
 import { highlightTokens } from '../../utils/textHighlighter';
 import { apiService, InvalidScan, SessionExpired, recoveryMessage } from '../../services/api';
 import { TokenInfo } from '../../types';
-import { Download, ArrowRight, Maximize, BrushCleaning, Copy } from 'lucide-react';
+import { Maximize, BrushCleaning } from 'lucide-react';
 
 export const ReviewPanel: React.FC = () => {
   const {
@@ -19,10 +18,9 @@ export const ReviewPanel: React.FC = () => {
     tokenMapId,
     currentDocument,
     selectionRange,
-    copyText,
+    activeCopy, decisions, exposed,
     completeReview,
     failReview,
-    goToNextStep,
     popupState,
     openPopup,
     closePopup,
@@ -34,7 +32,7 @@ export const ReviewPanel: React.FC = () => {
     setSuccessMessage,
   } = useAppStore();
 
-  const canExport = !!sanitizedText && !!tokenMapId && !isLoading && !revertingToken && !popupState;
+  const canExport = !!sanitizedText && !!tokenMapId && !isLoading && !revertingToken && !popupState && !activeCopy;
 
   const handleSanitize = async () => {
     if (!currentDocument || isLoading || tokenMapId) {
@@ -83,6 +81,7 @@ export const ReviewPanel: React.FC = () => {
     }
 
     const range = selection.getRangeAt(0);
+    if (!originalTextRef.current.contains(range.commonAncestorContainer)) return;
     const rect = range.getBoundingClientRect();
 
     const preSelectionRange = range.cloneRange();
@@ -140,9 +139,8 @@ export const ReviewPanel: React.FC = () => {
     }
   };
 
-
-
   const prepare = async () => {
+    if ((tokens.length && !decisions.mask) || (exposed.length && !decisions.keep)) return;
     if (!currentDocument || !canExport) return;
     const request = beginRequest();
     try {
@@ -171,26 +169,6 @@ export const ReviewPanel: React.FC = () => {
     } finally {
       request.finish();
     }
-  };
-
-  const handleDownloadSanitized = () => {
-    if (canExport && prepared) {
-      downloadTextFile(prepared.payload, 'sanitized.txt');
-    }
-  };
-
-  const handleCopySanitized = () => {
-    if (canExport && prepared) {
-      void copyText(prepared.payload, () => setSuccessMessage('Sanitized text copied to clipboard!'));
-    }
-  };
-
-  const handleEnlargeOriginal = () => {
-    setEnlargedPanel(enlargedPanel === 'original' ? null : 'original');
-  };
-
-  const handleEnlargeSanitized = () => {
-    setEnlargedPanel(enlargedPanel === 'sanitized' ? null : 'sanitized');
   };
 
   const highlightedOriginalText = currentDocument ? highlightTokens(currentDocument.text, tokens, selectionRange) : [];
@@ -223,184 +201,67 @@ export const ReviewPanel: React.FC = () => {
     }, 50);
   };
 
-    return (
-      <>
-        {successMessage && (
-          <Toast message={successMessage} onClose={() => setSuccessMessage(null)} />
-        )}
-      <div className="flex flex-col gap-6 p-6 animate-fade-in relative h-[calc(100vh-12rem)]">
-        <div className="flex flex-row w-full h-full">
-          <div className="flex flex-row gap-6 h-full items-start flex-grow">
-                      <div className="flex flex-row gap-6 h-full items-start flex-grow">
-            <div className={`h-full ${isSidebarOpen ? 'w-3/4' : 'w-full'} transition-all duration-300 ease-in-out`}>
-              <div className="flex flex-col md:flex-row gap-6 h-full">
-                {/* Original Document Card for Manual Selection */}
-                <Card className={`p-6 relative flex flex-col h-full transition-all duration-300 ease-in-out ${
-                  enlargedPanel === 'sanitized' && sanitizedText ? 'w-16' : enlargedPanel === 'original' ? 'flex-1' : 'flex-1'
-                }`}>
-                  {enlargedPanel === 'sanitized' && sanitizedText ? (
-                    <div className="flex flex-col items-center h-full w-full pt-4">
-                      <Tooltip content="Restore Original Document">
-                        <Button
-                          onClick={handleEnlargeOriginal}
-                          variant="secondary"
-                          className="!p-3 mb-4"
-                        >
-                          <Maximize size={20} />
-                        </Button>
-                      </Tooltip>
-                      <span className="text-gray-600 font-bold text-lg writing-mode-vertical-lr rotate-180">Original Document</span>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="flex justify-between items-center mb-4">
-                        <h2 className="text-xl font-bold text-gray-800">Original Document</h2>
-                        <div className="flex gap-2">
-                          <Tooltip content={enlargedPanel === 'original' ? 'Restore View' : 'Enlarge Original Document'}>
-                            <Button
-                              onClick={handleEnlargeOriginal}
-                              variant="secondary"
-                              className="!p-3"
-                            >
-                              <Maximize size={20} />
-                            </Button>
-                          </Tooltip>
-                          <Button onClick={handleSanitize} loading={isLoading && !tokenMapId} disabled={!currentDocument || isLoading || sanitizedText !== ''}>
-                            {isLoading && !tokenMapId ? 'Sanitizing...' : (
-                              <span className="flex items-center justify-center">
-                                <BrushCleaning size={20} className="mr-2" />
-                                Sanitize
-                              </span>
-                            )}
-                          </Button>
-                        </div>
-                      </div>
-                      <div
-                        ref={originalTextRef}
-                        className="glass-panel p-4 rounded-lg flex-1 overflow-auto text-gray-700 whitespace-pre-wrap cursor-text"
-                        onMouseUp={handleTextSelection}
-                        onScroll={() => handleScroll('original')}
-                      >
-                        {highlightedOriginalText.map((segment, index) => (
-                          <span key={index} className={segment.isSelection ? 'selection-highlight' : segment.isToken ? 'token-highlight' : ''}>
-                            {segment.text}
-                          </span>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </Card>
+  const expand = (panel: 'original' | 'sanitized') => (
+    <Button variant="secondary" className="!p-2" aria-pressed={enlargedPanel === panel}
+      aria-label={enlargedPanel === panel ? 'Show both documents' : 'Enlarge ' + panel}
+      onClick={() => setEnlargedPanel(enlargedPanel === panel ? null : panel)}>
+      <Maximize size={18} />
+    </Button>
+  );
+  const panelStyle = 'glass-panel p-4 rounded-lg overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] leading-7';
+  const height = enlargedPanel ? 'h-[65vh]' : 'h-[clamp(12rem,32vh,32rem)]';
 
-                {/* Sanitized Document Card */}
-                {sanitizedText ? (
-                <Card className={`p-6 flex flex-col h-full transition-all duration-300 ease-in-out ${
-                  enlargedPanel === 'original' ? 'w-16' : enlargedPanel === 'sanitized' ? 'flex-1' : 'flex-1'
-                }`}>
-                  {enlargedPanel === 'original' ? (
-                    <div className="flex flex-col items-center h-full w-full pt-4">
-                      <Tooltip content="Restore Sanitized Document">
-                        <Button
-                          onClick={handleEnlargeSanitized}
-                          variant="secondary"
-                          className="!p-3 mb-4"
-                        >
-                          <Maximize size={20} />
-                        </Button>
-                      </Tooltip>
-                      <span className="text-gray-600 font-bold text-lg writing-mode-vertical-lr rotate-180">Sanitized Document</span>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="flex justify-between items-center mb-4">
-                        <h2 className="text-xl font-bold text-gray-800">Sanitized Document</h2>
-                        <div className="flex gap-2">
-                          <Tooltip content={enlargedPanel === 'sanitized' ? 'Restore View' : 'Enlarge Sanitized Document'}>
-                            <Button
-                              onClick={handleEnlargeSanitized}
-                              variant="secondary"
-                              className="!p-3"
-                            >
-                              <Maximize size={20} />
-                            </Button>
-                          </Tooltip>
-                          <Tooltip content="Copy Sanitized Text">
-                            <Button
-                              aria-label="Copy Sanitized Text"
-                              onClick={handleCopySanitized}
-                              disabled={!canExport || !prepared}
-                              variant="secondary"
-                              className="!p-3"
-                            >
-                              <Copy size={20} />
-                            </Button>
-                          </Tooltip>
-                          <Tooltip content="Download Sanitized File">
-                            <Button
-                              aria-label="Download Sanitized File"
-                              onClick={handleDownloadSanitized}
-                              disabled={!canExport || !prepared}
-                              variant="secondary"
-                              className="!p-3"
-                            >
-                              <Download size={20} />
-                            </Button>
-                          </Tooltip>
-                          <Tooltip content="Proceed to Detokenization">
-                            <Button
-                              onClick={goToNextStep}
-                              disabled={!canExport || !exports.length}
-                              className="!p-3"
-                            >
-                              <ArrowRight size={20} />
-                            </Button>
-                          </Tooltip>
-                        </div>
-                      </div>
-                      <div className="mb-3 text-sm">
-                        <Button small disabled={!canExport} onClick={prepare}>
-                          {prepared ? 'Prepare another export' : 'Prepare export'}
-                        </Button>
-                        <p className="mt-2">Only the last 10 preparations are kept, even if a response is lost. Restoration requires a live session.</p>
-                        {prepared && !isLoading ? <>
-                          <p className="my-2">Copy and download use this export · revision {revision} · {prepared.namespace.slice(0, 8)}</p>
-                          <pre aria-label="Outgoing text" className="max-h-32 overflow-auto whitespace-pre-wrap break-all bg-white p-2">{prepared.payload}</pre>
-                        </> : <p className="mt-2">Review below, then prepare the outgoing text before sharing.</p>}
-                      </div>
-                      <div
-                        ref={sanitizedTextRef}
-                        className="glass-panel p-4 rounded-lg flex-1 overflow-auto text-gray-700 whitespace-pre-wrap"
-                        onScroll={() => handleScroll('sanitized')}
-                      >
-                        {isLoading ? <span role="status">Updating redactions…</span> : highlightedSanitizedText.map((segment, index) => (
-                          <TokenHighlight key={index} segment={segment} onTokenClick={handleTokenClick} />
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </Card>
-                ) : (
-                  <Card className="flex-1 p-6 flex flex-col h-full items-center justify-center text-gray-500 text-lg">
-                    <BrushCleaning size={48} className="mb-4" />
-                    <p>Sanitize the document to see the redacted version here.</p>
-                  </Card>
-                )}
-              </div>
-            </div>
-            {sanitizedText && !isLoading && (
-            <TokenSidebar
-              isOpen={isSidebarOpen}
-              onToggle={() => setIsSidebarOpen(!isSidebarOpen)}
-              tokens={tokens}
-              onTokenClick={handleTokenClick}
-              revertingToken={revertingToken}
-              className={`flex-shrink-0 ${isSidebarOpen ? 'w-1/4' : 'w-16'}`}
-            />
-            )}
+  return (
+    <div className="space-y-4">
+      {successMessage && <Toast message={successMessage} onClose={() => setSuccessMessage(null)} />}
+      <p className="text-center max-w-prose mx-auto">
+        English detection can miss details. Review every line for identifying clues.
+      </p>
+      <div className="flex flex-col lg:flex-row gap-4">
+        {enlargedPanel !== 'sanitized' && <Card className="flex-1 min-w-0 !p-4">
+          <div className="flex flex-wrap justify-between items-center gap-2 mb-2">
+            <h2 className="text-lg font-bold">Original Document</h2>
+            {sanitizedText ? expand('original') :
+              <Button onClick={handleSanitize} loading={isLoading} disabled={!currentDocument || isLoading}>
+                <BrushCleaning size={18} className="mr-2" />Sanitize
+              </Button>}
           </div>
+          <p className="text-sm mb-3">Select missed text here after scanning.</p>
+          <div ref={originalTextRef} tabIndex={0} aria-label="Original text"
+            className={panelStyle + ' cursor-text ' + height}
+            onMouseUp={handleTextSelection}
+            onKeyUp={event => { if (event.key === 'Shift') handleTextSelection(); }}
+            onScroll={() => handleScroll('original')}>
+            {highlightedOriginalText.map((segment, index) => (
+              <span key={index} className={segment.isSelection ? 'selection-highlight' : segment.isToken ? 'token-highlight' : ''}>
+                {segment.text}
+              </span>
+            ))}
           </div>
-        </div>
-
+        </Card>}
+        {sanitizedText && enlargedPanel !== 'original' && <Card className="flex-1 min-w-0 !p-4">
+          <div className="flex justify-between items-center gap-2 mb-2">
+            <h2 className="text-lg font-bold">Sanitized Document</h2>
+            {expand('sanitized')}
+          </div>
+          <p className="text-sm mb-3">Draft only. Select a token to reveal all its matches.</p>
+          <div ref={sanitizedTextRef} tabIndex={0} aria-label="Masked draft"
+            className={panelStyle + ' ' + height} onScroll={() => handleScroll('sanitized')}>
+            {isLoading ? <span role="status">Updating redactions…</span> : highlightedSanitizedText.map((segment, index) => (
+              <TokenHighlight key={index} segment={segment} onTokenClick={handleTokenClick} />
+            ))}
+          </div>
+        </Card>}
+        {sanitizedText && !isLoading && <TokenSidebar
+          isOpen={isSidebarOpen}
+          onToggle={() => setIsSidebarOpen(!isSidebarOpen)}
+          tokens={tokens}
+          onTokenClick={handleTokenClick}
+          revertingToken={revertingToken}
+          className={isSidebarOpen ? 'lg:w-80 !h-96' : 'lg:w-16'}
+        />}
       </div>
-      </>
-    );
-  };
+      {sanitizedText && <OutgoingReview prepare={prepare} />}
+    </div>
+  );
+};
