@@ -21,9 +21,6 @@ export interface TokenUpdate {
 }
 
 export interface PopupState {
-  top: number;
-  left: number;
-  placement: 'above' | 'below';
   text: string;
   start: number;
   end: number;

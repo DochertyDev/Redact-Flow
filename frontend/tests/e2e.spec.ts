@@ -6,8 +6,7 @@ const original = 'Contact John Doe at 123-456-7890. SSN: 123-45-6789.';
 const sanitized = 'Contact [PERSON_1] at [PHONE_NUMBER_1]. SSN: [US_SSN_1].';
 
 function sanitizedPanel(page: Page) {
-  const heading = page.getByRole('heading', { name: 'Sanitized Document' });
-  return page.locator('.glass-card').filter({ has: heading }).locator('.glass-panel');
+  return page.getByRole('region', { name: 'Masked draft' });
 }
 
 test.beforeEach(async ({ page }) => {
@@ -20,7 +19,7 @@ test.beforeEach(async ({ page }) => {
   const sanitize = page.getByRole('button', { name: 'Sanitize', exact: true });
   await expect(sanitize).toBeEnabled();
   await sanitize.click();
-  const heading = page.getByRole('heading', { name: 'Sanitized Document' });
+  const heading = page.getByRole('heading', { name: 'Masked draft' });
   await expect(heading).toBeVisible();
   await expect(sanitizedPanel(page)).toHaveText(sanitized);
 });
@@ -34,11 +33,11 @@ test('sanitized output contains no original identifiers', async ({ page }) => {
 
 test('detokenize, download the restored document and start over', async ({ page }) => {
   const payload = await prepare(page);
-  const next = page.getByRole('button', { name: 'Next Step' });
+  const next = page.getByRole('button', { name: 'Restore reply' });
   await expect(next).toBeEnabled();
   await next.click();
   await select(page);
-  await expect(next).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Next Step' })).toBeDisabled();
   await page.locator('input[type="file"]').setInputFiles({
     name: 'llm_output.txt', mimeType: 'text/plain', buffer: Buffer.from(payload),
   });
@@ -99,7 +98,7 @@ test('only the selected export restores and mismatches never yield partial outpu
   await click('Prepare another export');
   await expect(preview).not.toHaveText(first);
   const second = await preview.innerText();
-  await click('Next Step');
+  await click('Restore reply');
   await click('Switch to Paste Text');
   const reply = page.locator('textarea');
   const restore = page.getByRole('button', { name: 'Detokenize', exact: true });
@@ -138,7 +137,7 @@ test('different documents with the same review counters cannot exchange replies'
   await other.getByRole('button', { name: 'Sanitize', exact: true }).click();
   await expect(sanitizedPanel(other)).toHaveText(sanitized);
   const second = await prepare(other);
-  await page.getByRole('button', { name: 'Next Step' }).click();
+  await page.getByRole('button', { name: 'Restore reply' }).click();
   await select(page);
   await page.getByRole('button', { name: 'Switch to Paste Text' }).click();
   await page.locator('textarea').fill(second);
@@ -155,7 +154,7 @@ test('lost prepare responses reconcile only known exports and gate copying', asy
   await prepare(page);
   const copy = page.getByRole('button', { name: 'Copy Sanitized Text' });
   const save = page.getByRole('button', { name: 'Download Sanitized File' });
-  const next = page.getByRole('button', { name: 'Next Step' });
+  const next = page.getByRole('button', { name: 'Restore reply' });
   let published = 0;
   await page.route('**/api/exports', async route => {
     const response = await route.fetch();
@@ -191,7 +190,7 @@ test('confirmed eviction clears selection and matching preview without falling b
   const second = await page.getByLabel('Outgoing text', { exact: true }).innerText();
   await expect(page.getByRole('button', { name: 'Copy Sanitized Text' })).toBeDisabled();
   await page.getByLabel(/I reviewed the full outgoing/).check();
-  await click('Next Step');
+  await click('Restore reply');
   await click('Switch to Paste Text');
   const selector = page.getByRole('combobox');
   const reply = page.locator('textarea');
@@ -218,7 +217,7 @@ test('confirmed eviction clears selection and matching preview without falling b
   await click('Previous Step');
   await expect(page.getByRole('button', { name: 'Copy Sanitized Text' })).toBeEnabled();
   await publish();
-  await click('Next Step');
+  await click('Restore reply');
   await select(page);
   await click('Detokenize');
   await expect(page.getByRole('alert')).toContainText('no longer available');
@@ -241,7 +240,7 @@ test('failed retention check withdraws preview and later success prunes stale ch
   await page.getByRole('button', { name: 'Prepare another export' }).click();
   await expect(page.getByRole('alert')).toContainText('Could not verify');
   await expect(page.getByRole('button', { name: 'Copy Sanitized Text' })).toBeDisabled();
-  const next = page.getByRole('button', { name: 'Next Step' });
+  const next = page.getByRole('button', { name: 'Restore reply' });
   await expect(next).toBeEnabled();
   await prepare(page);
   await next.click();

@@ -34,10 +34,10 @@ async function switchWithPendingDelete(page: Page) {
   });
   await page.goto('/');
   await review(page, 'old');
-  await button(page, 'Previous Step').click();
+  await button(page, 'Change document').click();
   await review(page, 'new');
   await prepare(page);
-  await expect(button(page, 'Next Step')).toBeEnabled();
+  await expect(button(page, 'Restore reply')).toBeEnabled();
   return release.resolve;
 }
 
@@ -46,7 +46,7 @@ test('switching files clears the review even if deletion fails after the next sc
   release();
   await expect(page.getByRole('status')).toContainText('could not confirm');
   await expect(page.locator('body')).not.toContainText('private-marker');
-  await expect(button(page, 'Next Step')).toBeEnabled();
+  await expect(button(page, 'Restore reply')).toBeEnabled();
   if (process.env.CLEANUP_SCREENSHOT) await page.screenshot({ path: process.env.CLEANUP_SCREENSHOT });
   await button(page, 'Dismiss').click();
   await expect(page.getByRole('status')).toHaveCount(0);
@@ -87,10 +87,13 @@ for (const operation of ['sanitize', 'tokens/revert', 'detokenize', 'duplicate I
     const storePath = (await storeModule).url();
     const started = page.waitForRequest('**/api/' + path);
     await review(page, 'old');
-    if (path === 'tokens/revert') await page.getByText('[PERSON_1]', { exact: true }).first().click();
+    if (path === 'tokens/revert') {
+      await page.getByRole('button', { name: '[PERSON_1]' }).click();
+      await button(page, 'Keep visible').click();
+    }
     if (path === 'detokenize') {
       await prepare(page);
-      await button(page, 'Next Step').click();
+      await button(page, 'Restore reply').click();
       await select(page);
       await button(page, 'Switch to Paste Text').click();
       await page.locator('textarea').fill('old reply');
@@ -152,7 +155,7 @@ for (const view of ['Sanitized', 'Detokenized']) {
       const release = await switchWithPendingDelete(page);
       if (view === 'Detokenized') {
         await page.route('**/api/detokenize', route => route.fulfill({ json: { report: { altered: 0, unknown: 0, repairable: 0, first_line: 0, unused: 0, missing_repeats: 0 }, replacements: 1, detokenized_text: 'new' } }));
-        await button(page, 'Next Step').click();
+        await button(page, 'Restore reply').click();
         await select(page);
         await button(page, 'Switch to Paste Text').click();
         await page.locator('textarea').fill('[PERSON_1]');
@@ -184,7 +187,7 @@ test('leaving and returning to review invalidates pending clipboard feedback', a
   await expect(page.getByRole('status')).toBeVisible();
   await deferCopy(page);
   await button(page, 'Copy Sanitized Text').click();
-  await button(page, 'Next Step').click();
+  await button(page, 'Restore reply').click();
   await button(page, 'Previous Step').click();
   await page.evaluate(() => window.dispatchEvent(new Event('copy-failure')));
   await expect(page.getByRole('alert')).toHaveCount(0);

@@ -1,7 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { useAppStore } from '../../store/useAppStore';
 import { apiService, recoveryMessage } from '../../services/api';
-import { Button } from './Button';
 
 export const ManualTokenizationPopup: React.FC = () => {
   const {
@@ -19,12 +18,15 @@ export const ManualTokenizationPopup: React.FC = () => {
 
   const [manualEntityType, setManualEntityType] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
-  const popupRef = useRef<HTMLDivElement>(null);
+  const popupRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     if (popupState) {
+      const dialog = popupRef.current;
+      dialog?.showModal();
       setManualEntityType(''); // Reset input on new popup
-      setLocalError(null); // Reset local error on new popup
+      setLocalError(null);
+      return () => dialog?.close();
     }
   }, [popupState]);
 
@@ -63,50 +65,28 @@ export const ManualTokenizationPopup: React.FC = () => {
     }
   };
 
-  // Handle Enter key press for submission
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && isFormValid()) {
-      e.preventDefault();
-      handleManualTokenize();
-    }
-  };
-
-  if (!popupState) {
-    return null;
-  }
+  if (!popupState) return null;
 
   return (
-    <div
-      ref={popupRef}
-      style={{ position: 'fixed', top: popupState.top, left: popupState.left, zIndex: 1000 }}
-      className="glass-card p-4 rounded-lg shadow-lg flex flex-col gap-2 w-[calc(100vw-32px)] sm:w-80 animate-fade-in transition-all duration-200 ease-in-out"
-    >
-      <div className={`popup-arrow ${popupState.placement === 'above' ? 'popup-arrow-above' : 'popup-arrow-below'}`} />
-      <p className="text-gray-800 text-sm">Selected: <span className="font-semibold">"{popupState.text}"</span></p>
-      
-      {localError && (
-        <div className="bg-red-100 border border-red-400 text-red-700 px-3 py-2 rounded text-sm">
-          {localError}
+    <dialog ref={popupRef} aria-labelledby="manual-title" className="review-dialog"
+      onCancel={event => { event.preventDefault(); if (!isLoading) closePopup(); }}>
+      <form onSubmit={event => { event.preventDefault(); void handleManualTokenize(); }}>
+        <h2 id="manual-title">Hide selection</h2>
+        <p className="review-range">{popupState.text}</p>
+        <p>Other matching occurrences may also be hidden. Check the updated document.</p>
+        {localError && <p role="alert">{localError}</p>}
+        <label>Entity type
+          <input type="text" placeholder="Entity Type (e.g., EMPLOYEE_ID)"
+            value={manualEntityType} disabled={isLoading} autoComplete="off" spellCheck={false}
+            onChange={event => setManualEntityType(event.target.value.toUpperCase())} />
+        </label>
+        <div>
+          <button type="button" disabled={isLoading} onClick={closePopup}>Cancel</button>
+          <button className="review-primary" disabled={!isFormValid() || isLoading}>
+            {isLoading ? 'Applying…' : 'Hide text'}
+          </button>
         </div>
-      )}
-      
-      <input
-        type="text"
-        placeholder="Entity Type (e.g., EMPLOYEE_ID)"
-        className="glass-input p-2 rounded focus:outline-none"
-        value={manualEntityType}
-        onChange={(e) => setManualEntityType(e.target.value.toUpperCase())}
-        onKeyDown={handleKeyDown}
-        autoFocus
-      />
-      <div className="flex gap-2">
-        <Button onClick={handleManualTokenize} disabled={!isFormValid()} loading={isLoading} small>
-          Tokenize Manually
-        </Button>
-        <Button disabled={isLoading} onClick={closePopup} variant="secondary" small>
-          Cancel
-        </Button>
-      </div>
-    </div>
+      </form>
+    </dialog>
   );
 };
