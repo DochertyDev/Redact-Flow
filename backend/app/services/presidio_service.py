@@ -103,6 +103,12 @@ class PresidioService:
             entities = self.supported_entities
 
         try:
+            # The public IBAN label differs from Presidio's registered name.
+            # Keep direct IBAN_CODE requests working under their original label.
+            use_iban_label = "IBAN" in entities
+            if use_iban_label:
+                entities = ["IBAN_CODE" if name == "IBAN" else name for name in entities]
+
             # 1. Get all potential results from the analyzer
             initial_results = self.analyzer.analyze(text=text, entities=entities, language='en')
             if not isinstance(initial_results, list):
@@ -119,6 +125,8 @@ class PresidioService:
                     or not 0 <= result.start < result.end <= len(text)
                 ):
                     raise ValueError("Invalid detector result.")
+                if use_iban_label and result.entity_type == "IBAN_CODE":
+                    result.entity_type = "IBAN"
 
             # 2. Resolve conflicts to get a clean list
             final_results = self._resolve_conflicts(initial_results)

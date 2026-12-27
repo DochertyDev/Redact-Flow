@@ -415,3 +415,52 @@ def test_retained_namespaces_are_scoped_read_only_and_expire(client):
     assert entry.expires_at == expiry and len(entry.exports) == 2
     entry.expires_at = 0
     assert client.post(endpoint, json=ref).status_code == 404
+
+
+# Fictional TEST bank and zero-filled numbers with computed check digits.
+@pytest.mark.parametrize("value", ["GB05TEST00000000000000", "NL96 TEST 0000 0000 00"])
+def test_iban_review_export_and_restore(client, value):
+    text = f"note 🔎: {value}; {value}."
+    response = client.post("/api/sanitize", json={"text": text})
+    assert response.status_code == 200
+    review = response.json()
+    assert review["sanitized_text"] == "note 🔎: [IBAN_1]; [IBAN_1]."
+    assert [
+        (row["entity_type"], row["token"], row["start"], row["end"], row["original_value"])
+        for row in review["tokens"]
+    ] == [
+        ("IBAN", "[IBAN_1]", start, start + len(value), value)
+        for start in (text.index(value), text.rindex(value))
+    ]
+
+    export = issue(client, review)
+    placeholder = f"[RF:{export['namespace']}:1]"
+    assert export["text"] == f"note 🔎: {placeholder}; {placeholder}."
+    restored = client.post("/api/detokenize", json=export)
+    assert restored.status_code == 200
+    assert restored.json()["detokenized_text"] == text
+    assert restored.json()["replacements"] == 2
+
+
+@pytest.mark.parametrize("entities, expected", [
+    (["IBAN"], "IBAN: [IBAN_1]."),
+    (["IBAN", "IBAN_CODE"], "IBAN: [IBAN_1]."),
+    (["IBAN_CODE"], "IBAN: [IBAN_CODE_1]."),
+    (["EMAIL_ADDRESS"], "IBAN: GB05TEST00000000000000."),
+])
+def test_iban_entity_selection(client, entities, expected):
+    response = client.post("/api/sanitize", json={
+        "text": "IBAN: GB05TEST00000000000000.", "presidio_config": {"entities": entities},
+    })
+    assert response.status_code == 200
+    assert response.json()["sanitized_text"] == expected
+
+
+def test_iban_label_alone_does_not_override_checksum(client):
+    text = "IBAN: GB00TEST00000000000000. The IBAN field is optional."
+    response = client.post("/api/sanitize", json={
+        "text": text, "presidio_config": {"entities": ["IBAN"]},
+    })
+    assert response.status_code == 200
+    assert response.json()["tokens"] == []
+    assert response.json()["sanitized_text"] == text
