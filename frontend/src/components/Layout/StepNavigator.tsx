@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle, ArrowLeft, ArrowRight } from 'lucide-react';
+import { CheckCircle, ArrowLeft, ArrowRight, FilePenLine, Replace } from 'lucide-react';
 import { canAdvance, useAppStore } from '../../store/useAppStore';
 import { Button } from '../common/Button';
 import { Tooltip } from '../common/Tooltip';
@@ -7,6 +7,29 @@ import { Tooltip } from '../common/Tooltip';
 export const StepNavigator: React.FC = () => {
   const state = useAppStore();
   const { currentStep, goToNextStep, goToPreviousStep, isLoading, revertingToken } = state;
+
+  if (currentStep === 2) {
+    return (
+      <header className="review-header">
+        <h1>
+          <svg aria-hidden="true" viewBox="0 0 32 32" fill="currentColor">
+            <rect x="1" y="3" width="30" height="7" rx="3.5" />
+            <rect x="1" y="12.5" width="21" height="7" rx="3.5" />
+            <rect x="1" y="22" width="12" height="7" rx="3.5" />
+          </svg>
+          RedactFlow
+        </h1>
+        <nav aria-label="Document steps">
+          <span aria-current="step"><FilePenLine size={17} />Review</span>
+          <button aria-label="Next Step" aria-describedby="restore-label" onClick={goToNextStep}
+            disabled={!canAdvance(state)}><Replace size={17} /><span id="restore-label">Restore reply</span></button>
+        </nav>
+        <button aria-label="Previous Step" title="Return to input and clear this review"
+          disabled={isLoading || !!revertingToken || !!state.popupState}
+          onClick={goToPreviousStep}><ArrowLeft size={18} />Change document</button>
+      </header>
+    );
+  }
 
   const steps = [
     { id: 1, name: 'Upload' },

@@ -77,6 +77,7 @@ test('only approved plain text reaches the clipboard and file, including whitesp
   await expect(copy).toBeEnabled();
 
   await page.getByRole('button', { name: '[EMAIL_ADDRESS_1]' }).click();
+  await page.getByRole('button', { name: 'Keep visible' }).click();
   await expect(preview).toHaveCount(0);
   await expect(approval(page)).not.toBeChecked();
   await expect(copy).toBeDisabled();
@@ -153,6 +154,7 @@ for (const stage of ['exports', 'exports/retained']) {
 test('masking part of a reverted match leaves both visible fragments unresolved', async ({ page }) => {
   await scan(page, 'pilot@example.com');
   await page.getByRole('button', { name: '[EMAIL_ADDRESS_1]' }).click();
+  await page.getByRole('button', { name: 'Keep visible' }).click();
   await page.getByLabel('Keep all listed text visible').check();
   await button(page, 'Prepare export').click();
   await approval(page).check();

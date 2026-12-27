@@ -87,7 +87,10 @@ for (const operation of ['sanitize', 'tokens/revert', 'detokenize', 'duplicate I
     const storePath = (await storeModule).url();
     const started = page.waitForRequest('**/api/' + path);
     await review(page, 'old');
-    if (path === 'tokens/revert') await page.getByText('[PERSON_1]', { exact: true }).first().click();
+    if (path === 'tokens/revert') {
+      await page.getByRole('button', { name: '[PERSON_1]' }).click();
+      await button(page, 'Keep visible').click();
+    }
     if (path === 'detokenize') {
       await prepare(page);
       await button(page, 'Next Step').click();

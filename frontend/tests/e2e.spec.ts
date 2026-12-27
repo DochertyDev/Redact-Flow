@@ -6,8 +6,7 @@ const original = 'Contact John Doe at 123-456-7890. SSN: 123-45-6789.';
 const sanitized = 'Contact [PERSON_1] at [PHONE_NUMBER_1]. SSN: [US_SSN_1].';
 
 function sanitizedPanel(page: Page) {
-  const heading = page.getByRole('heading', { name: 'Sanitized Document' });
-  return page.locator('.glass-card').filter({ has: heading }).locator('.glass-panel');
+  return page.getByRole('region', { name: 'Masked draft' });
 }
 
 test.beforeEach(async ({ page }) => {
@@ -20,7 +19,7 @@ test.beforeEach(async ({ page }) => {
   const sanitize = page.getByRole('button', { name: 'Sanitize', exact: true });
   await expect(sanitize).toBeEnabled();
   await sanitize.click();
-  const heading = page.getByRole('heading', { name: 'Sanitized Document' });
+  const heading = page.getByRole('heading', { name: 'Masked draft' });
   await expect(heading).toBeVisible();
   await expect(sanitizedPanel(page)).toHaveText(sanitized);
 });

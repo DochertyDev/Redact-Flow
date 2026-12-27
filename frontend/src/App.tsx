@@ -28,16 +28,6 @@ function App() {
       description: <p className="text-gray-600">Upload a .txt file or paste your text directly to get started.</p>,
       centered: true,
     },
-    2: {
-      header: "Review & Sanitize",
-      description: (
-        <ol className="text-gray-600 space-y-2 list-none">
-          <li><span className="font-bold">1.</span> Click `Sanitize` to tokenize detected PII and review results in both panels.</li>
-          <li><span className="font-bold">2.</span> To manually tokenize missed items: highlight text in the left panel, enter an entity description, and press `Enter`.</li>
-          <li><span className="font-bold">3.</span> Resolve each decision, prepare an export and approve the outgoing text before copying or downloading.</li>
-        </ol>
-      ),
-    },
     3: {
       header: "Detokenize & Download",
       description: (
@@ -78,10 +68,10 @@ function App() {
   };
 
   return (
-    <div className="min-h-screen text-gray-800 font-sans">
-      <Header />
+    <div className={currentStep === 2 ? "focus-review" : "min-h-screen text-gray-800 font-sans"}>
+      {currentStep !== 2 && <Header />}
       <StepNavigator />
-      <main className="container mx-auto p-4 pt-6 pb-12">
+      <main className={currentStep === 2 ? undefined : "container mx-auto p-4 pt-6 pb-12"}>
         {stepContent[currentStep] && (
           <>
             <div className="flex items-center justify-center gap-2 mb-6">

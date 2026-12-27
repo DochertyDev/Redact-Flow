@@ -4,12 +4,11 @@ import { TokenSidebar } from './TokenSidebar';
 import { Toast } from '../common/Toast';
 import React, { useState, useRef, useMemo } from 'react';
 import { retireMap, useAppStore } from '../../store/useAppStore';
-import { Card } from '../common/Card';
-import { Button } from '../common/Button';
+import './review.css';
 import { highlightTokens } from '../../utils/textHighlighter';
 import { apiService, InvalidScan, SessionExpired, recoveryMessage } from '../../services/api';
 import { TokenInfo } from '../../types';
-import { Maximize, BrushCleaning } from 'lucide-react';
+import { Eye, EyeOff, Highlighter, KeyRound, ScanText, UserRound } from 'lucide-react';
 
 export const ReviewPanel: React.FC = () => {
   const {
@@ -23,7 +22,7 @@ export const ReviewPanel: React.FC = () => {
     failReview,
     popupState,
     openPopup,
-    closePopup,
+
     setSelectionRange,
     isLoading,
     beginRequest,
@@ -52,11 +51,27 @@ export const ReviewPanel: React.FC = () => {
     }
   };
 
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [enlargedPanel, setEnlargedPanel] = useState<'original' | 'sanitized' | null>(null);
+  const [selected, setSelected] = useState<TokenInfo | null>(null);
+  const [selecting, setSelecting] = useState(false);
+  const [hint, setHint] = useState('');
   const originalTextRef = useRef<HTMLDivElement>(null);
-  const sanitizedTextRef = useRef<HTMLDivElement>(null);
-  const isScrollingRef = useRef(false);
+  const manualButton = useRef<HTMLButtonElement>(null);
+  const selector = useRef<HTMLTextAreaElement>(null);
+  const list = useRef<HTMLDialogElement>(null);
+  const exportReview = useRef<HTMLDivElement>(null);
+  const selectedToken = selected && tokens.includes(selected) ? selected : null;
+  const matches = selectedToken ? tokens.filter(t => t.token === selectedToken.token).length : 0;
+  const source = currentDocument?.text ?? '';
+
+  const wasOpen = useRef(false);
+  React.useEffect(() => {
+    if (wasOpen.current && !popupState) manualButton.current?.focus({ preventScroll: true });
+    wasOpen.current = !!popupState;
+  }, [popupState]);
+
+  React.useEffect(() => {
+    if (selecting) selector.current?.focus();
+  }, [selecting]);
 
   // Project the validated original spans into the output in UTF-16 units.
   // Token-shaped source text between replacements is always plain text.
@@ -68,60 +83,75 @@ export const ReviewPanel: React.FC = () => {
       shift = end - token.end;
       return { ...token, start, end };
     });
-    return highlightTokens(sanitizedText, occurrences);
+    // A draft offset is not a source offset. Keep the original identity for jumps.
+    const byStart = new Map(occurrences.map((occurrence, i) => [occurrence.start, tokens[i]]));
+    return highlightTokens(sanitizedText, occurrences).map(segment =>
+      segment.tokenInfo ? { ...segment, tokenInfo: byStart.get(segment.tokenInfo.start) } : segment
+    );
   }, [sanitizedText, tokens]);
 
-  const handleTextSelection = () => {
-    if (!originalTextRef.current || !currentDocument || !canExport) return;
-
-    const selection = window.getSelection();
-    if (!selection || selection.rangeCount === 0 || selection.toString().trim() === '') {
-      closePopup();
+  function requestMark(start: number, end: number, text: string) {
+    if (!canExport || !text.trim() || source.slice(start, end) !== text) return;
+    if (tokens.some(t => start < t.end && end > t.start)) {
+      setHint('That selection includes hidden text. Select an unmarked phrase.');
       return;
     }
+    setHint('');
+    setSelecting(false);
+    setSelected(null);
+    openPopup({ text, start, end });
+    setSelectionRange({ start, end });
+  }
 
+  function handleTextSelection() {
+    const root = originalTextRef.current;
+    const selection = window.getSelection();
+    if (!root || !selection?.rangeCount || selection.isCollapsed) return false;
     const range = selection.getRangeAt(0);
-    if (!originalTextRef.current.contains(range.commonAncestorContainer)) return;
-    const rect = range.getBoundingClientRect();
+    if (!root.contains(range.commonAncestorContainer)) return false;
+    const prefix = range.cloneRange();
+    prefix.selectNodeContents(root);
+    prefix.setEnd(range.startContainer, range.startOffset);
+    const start = prefix.toString().length;
+    requestMark(start, start + range.toString().length, range.toString());
+    return true;
+  }
 
-    const preSelectionRange = range.cloneRange();
-    preSelectionRange.selectNodeContents(originalTextRef.current);
-    preSelectionRange.setEnd(range.startContainer, range.startOffset);
+  function cancelSelection() {
+    setSelecting(false);
+    setHint('');
+    manualButton.current?.focus();
+  }
 
-    const start = preSelectionRange.toString().length;
-    const end = start + range.toString().length;
-    const text = range.toString();
-
-    if (text.length > 0 && currentDocument.text.substring(start, end) === text) {
-      const POPUP_HEIGHT = 120; // Estimated height
-      const POPUP_WIDTH = 320; // w-80
-      const BUFFER = 8;
-
-      let top: number, left: number, placement: 'above' | 'below';
-
-      if (window.innerHeight - rect.bottom >= POPUP_HEIGHT + BUFFER) {
-        placement = 'below';
-        top = rect.bottom + BUFFER;
-      } else {
-        placement = 'above';
-        top = rect.top - POPUP_HEIGHT - BUFFER;
-      }
-
-      left = rect.left + (rect.width / 2) - POPUP_WIDTH / 2;
-
-      if (left < BUFFER) left = BUFFER;
-      if (left + POPUP_WIDTH > window.innerWidth - BUFFER) {
-        left = window.innerWidth - POPUP_WIDTH - BUFFER;
-      }
-
-      openPopup({ top, left, placement, text, start, end });
-      setSelectionRange({ start, end });
-    } else {
-      closePopup();
+  function markFromKeyboard() {
+    const input = selector.current;
+    if (!input || input.value !== source.replace(/\r\n?/g, '\n')) return;
+    const { selectionStart, selectionEnd } = input;
+    if (!input.value.slice(selectionStart, selectionEnd).trim()) {
+      setHint('Select text first using Shift and the arrow keys or touch handles.');
+      input.focus();
+      return;
     }
-  };
+    // Textareas normalize CRLF to LF. Map back to the unchanged source offsets.
+    let start = selectionStart, end = selectionEnd;
+    for (let i = source.indexOf('\r\n'); i !== -1 && i < end; i = source.indexOf('\r\n', i + 2)) {
+      if (i < start) start++;
+      end++;
+    }
+    requestMark(start, end, source.slice(start, end));
+  }
 
-  const handleTokenClick = async (token: TokenInfo) => {
+  function choose(token: TokenInfo, jump = false) {
+    setSelected(token);
+    setHint('');
+    if (jump) {
+      const target = originalTextRef.current?.querySelector<HTMLElement>(`[data-start="${token.start}"]`);
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: 'center' });
+    }
+  }
+
+  const keepVisible = async (token: TokenInfo) => {
     if (!currentDocument || !canExport) {
       return; // Prevent multiple simultaneous reverts
     }
@@ -171,97 +201,107 @@ export const ReviewPanel: React.FC = () => {
     }
   };
 
-  const highlightedOriginalText = currentDocument ? highlightTokens(currentDocument.text, tokens, selectionRange) : [];
-
-  // Synchronized scrolling handler
-  const handleScroll = (source: 'original' | 'sanitized') => {
-    if (isScrollingRef.current) {
-      return;
-    }
-
-    isScrollingRef.current = true;
-
-    const sourceRef = source === 'original' ? originalTextRef : sanitizedTextRef;
-    const targetRef = source === 'original' ? sanitizedTextRef : originalTextRef;
-
-    if (sourceRef.current && targetRef.current) {
-      const sourceElement = sourceRef.current;
-      const targetElement = targetRef.current;
-
-      // Calculate scroll percentage
-      const scrollPercentage = sourceElement.scrollTop / (sourceElement.scrollHeight - sourceElement.clientHeight);
-
-      // Apply to target
-      targetElement.scrollTop = scrollPercentage * (targetElement.scrollHeight - targetElement.clientHeight);
-    }
-
-    // Reset flag after a short delay to allow scroll event to complete
-    setTimeout(() => {
-      isScrollingRef.current = false;
-    }, 50);
-  };
-
-  const expand = (panel: 'original' | 'sanitized') => (
-    <Button variant="secondary" className="!p-2" aria-pressed={enlargedPanel === panel}
-      aria-label={enlargedPanel === panel ? 'Show both documents' : 'Enlarge ' + panel}
-      onClick={() => setEnlargedPanel(enlargedPanel === panel ? null : panel)}>
-      <Maximize size={18} />
-    </Button>
+  const highlightedOriginalText = useMemo(
+    () => highlightTokens(source, tokens, selectionRange), [source, tokens, selectionRange]
   );
-  const panelStyle = 'glass-panel p-4 rounded-lg overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] leading-7';
-  const height = enlargedPanel ? 'h-[65vh]' : 'h-[clamp(12rem,32vh,32rem)]';
 
   return (
-    <div className="space-y-4">
+    <>
       {successMessage && <Toast message={successMessage} onClose={() => setSuccessMessage(null)} />}
-      <p className="text-center max-w-prose mx-auto">
-        English detection can miss details. Review every line for identifying clues.
-      </p>
-      <div className="flex flex-col lg:flex-row gap-4">
-        {enlargedPanel !== 'sanitized' && <Card className="flex-1 min-w-0 !p-4">
-          <div className="flex flex-wrap justify-between items-center gap-2 mb-2">
-            <h2 className="text-lg font-bold">Original Document</h2>
-            {sanitizedText ? expand('original') :
-              <Button onClick={handleSanitize} loading={isLoading} disabled={!currentDocument || isLoading}>
-                <BrushCleaning size={18} className="mr-2" />Sanitize
-              </Button>}
+      <section className="review-page" aria-label="Document review">
+        <div className="review-column">
+          <div className="review-title">
+            <h2>{currentDocument?.filename === 'original_text.txt' ? 'Original text' : currentDocument?.filename}</h2>
+            {!!sanitizedText && <button disabled={!canExport || selecting} aria-haspopup="dialog"
+              onClick={() => list.current?.showModal()}><EyeOff size={16} />{tokens.length} hidden</button>}
           </div>
-          <p className="text-sm mb-3">Select missed text here after scanning.</p>
-          <div ref={originalTextRef} tabIndex={0} aria-label="Original text"
-            className={panelStyle + ' cursor-text ' + height}
-            onMouseUp={handleTextSelection}
-            onKeyUp={event => { if (event.key === 'Shift') handleTextSelection(); }}
-            onScroll={() => handleScroll('original')}>
-            {highlightedOriginalText.map((segment, index) => (
-              <span key={index} className={segment.isSelection ? 'selection-highlight' : segment.isToken ? 'token-highlight' : ''}>
-                {segment.text}
-              </span>
+          <p className="review-hint" aria-live="polite">
+            {isLoading ? 'Checking your document…' : hint || (selecting
+              ? 'Select a phrase with touch handles or Shift + arrows, then choose Hide selection.'
+              : 'English detection can miss details. Review the full text for identifying clues.')}
+          </p>
+          {selecting ? (
+            /* Native readonly fields in Chromium ignore Shift + arrows. A controlled
+               value allows caret movement without accepting any text changes. */
+            <textarea ref={selector} aria-readonly="true" value={source} aria-label="Select missed text"
+              inputMode="none" spellCheck={false} autoComplete="off" onChange={() => {}}
+              onBeforeInput={event => event.preventDefault()} onPaste={event => event.preventDefault()}
+              onDrop={event => event.preventDefault()}
+              className="review-text" onKeyDown={event => {
+                if (event.key === 'Escape') cancelSelection();
+                if (event.key === 'Enter') markFromKeyboard();
+              }} />
+          ) : (
+            <div ref={originalTextRef} tabIndex={0} role="region" aria-label="Original text"
+              className="review-text" onMouseUp={handleTextSelection}
+              onKeyUp={event => { if (event.key === 'Shift') handleTextSelection(); }}>
+              {highlightedOriginalText.map((segment, index) => {
+                const token = segment.tokenInfo;
+                return token ? (
+                  <span key={token.start} role="button" tabIndex={canExport ? 0 : -1}
+                    className="review-mark" data-start={token.start}
+                    aria-pressed={selectedToken === token} aria-disabled={!canExport}
+                    onKeyDown={event => {
+                      if (canExport && (event.key === 'Enter' || event.key === ' ')) {
+                        event.preventDefault();
+                        choose(token);
+                      }
+                    }}
+                    onClick={() => { if (canExport && !window.getSelection()?.toString()) choose(token); }}>
+                    {segment.text}
+                  </span>
+                ) : <span key={'plain-' + index} className={segment.isSelection ? 'review-range' : undefined}>{segment.text}</span>;
+              })}
+            </div>
+          )}
+        </div>
+        <aside className="review-controls" aria-label="Review actions">
+          <div className="review-bar">
+            {!sanitizedText ? <button className="review-primary" onClick={handleSanitize} disabled={!currentDocument || isLoading}>
+              <ScanText size={18} />{isLoading ? 'Scanning…' : 'Sanitize'}
+            </button> : <>
+              <div className="review-choice" aria-live="polite">
+                {selectedToken ? <>
+                  <UserRound size={20} />
+                  <div><strong>{selectedToken.originalValue}</strong>
+                    <small>{selectedToken.entityType.toLowerCase().replaceAll('_', ' ')} · {matches} hidden</small>
+                  </div>
+                </> : <span>{selecting ? 'Select missed text' : 'Select a highlight to review it'}</span>}
+              </div>
+              {selectedToken && <button className="review-keep" disabled={!canExport}
+                onClick={() => keepVisible(selectedToken)}><Eye size={17} />
+                {matches === 1 ? 'Keep visible' : `Keep all ${matches} visible`}</button>}
+              {selecting && <button onClick={cancelSelection}>Cancel</button>}
+              <button ref={manualButton} className="review-manual" disabled={!canExport}
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => {
+                  if (selecting) return markFromKeyboard();
+                  if (!handleTextSelection()) { setSelected(null); setHint(''); setSelecting(true); }
+                }}><Highlighter size={17} />Hide selection</button>
+              <button className="review-primary" disabled={!canExport || selecting}
+                onClick={() => {
+                  exportReview.current?.focus({ preventScroll: true });
+                  exportReview.current?.scrollIntoView({ block: 'start' });
+                }}><Eye size={17} />Review export</button>
+            </>}
+          </div>
+          <p><KeyRound size={15} />Restoring a reply requires a live session.</p>
+        </aside>
+      </section>
+      {sanitizedText && <>
+        <TokenSidebar dialog={list} tokens={tokens} onSelect={token => choose(token, true)} />
+        <div ref={exportReview} tabIndex={-1} className="review-export">
+          <h2>Masked draft</h2>
+          <p className="review-hint">Review these replacements before preparing the exact outgoing text.</p>
+          <div className="review-draft" role="region" tabIndex={0} aria-label="Masked draft">
+            {isLoading ? 'Updating…' : highlightedSanitizedText.map((segment, index) => (
+              <TokenHighlight key={index} segment={segment} disabled={!canExport || selecting}
+                onTokenClick={token => choose(token, true)} />
             ))}
           </div>
-        </Card>}
-        {sanitizedText && enlargedPanel !== 'original' && <Card className="flex-1 min-w-0 !p-4">
-          <div className="flex justify-between items-center gap-2 mb-2">
-            <h2 className="text-lg font-bold">Sanitized Document</h2>
-            {expand('sanitized')}
-          </div>
-          <p className="text-sm mb-3">Draft only. Select a token to reveal all its matches.</p>
-          <div ref={sanitizedTextRef} tabIndex={0} aria-label="Masked draft"
-            className={panelStyle + ' ' + height} onScroll={() => handleScroll('sanitized')}>
-            {isLoading ? <span role="status">Updating redactions…</span> : highlightedSanitizedText.map((segment, index) => (
-              <TokenHighlight key={index} segment={segment} onTokenClick={handleTokenClick} />
-            ))}
-          </div>
-        </Card>}
-        {sanitizedText && !isLoading && <TokenSidebar
-          isOpen={isSidebarOpen}
-          onToggle={() => setIsSidebarOpen(!isSidebarOpen)}
-          tokens={tokens}
-          onTokenClick={handleTokenClick}
-          revertingToken={revertingToken}
-          className={isSidebarOpen ? 'lg:w-80 !h-96' : 'lg:w-16'}
-        />}
-      </div>
-      {sanitizedText && <OutgoingReview prepare={prepare} />}
-    </div>
+          <OutgoingReview prepare={prepare} />
+        </div>
+      </>}
+    </>
   );
 };
