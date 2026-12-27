@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Info } from 'lucide-react';
 import { useAppStore } from './store/useAppStore';
 import { Header } from './components/Layout/Header';
@@ -9,39 +9,10 @@ import { DetokenizationView } from './components/Detokenize/DetokenizationView';
 import { DownloadPanel } from './components/Download/DownloadPanel';
 import { ManualTokenizationPopup } from './components/common/ManualTokenizationPopup';
 import { Document } from './types';
-import { apiService } from './services/api';
-
-// Extend the Window interface to include the electron property from preload.js
-declare global {
-  interface Window {
-    electron?: {
-      onBackendPort: (callback: (port: number) => void) => void;
-    };
-  }
-}
 
 function App() {
   const { currentStep, goToNextStep, setCurrentDocument, error, cleanupWarning, dismissCleanupWarning } = useAppStore();
   const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
-
-  useEffect(() => {
-    // This effect runs once when the app starts.
-    // It listens for the backend port provided by the main Electron process.
-    if (window.electron && window.electron.onBackendPort) {
-      window.electron.onBackendPort((port) => {
-        console.log(`Backend port received by renderer: ${port}`);
-        const baseURL = `http://127.0.0.1:${port}/api`;
-        apiService.setBaseURL(baseURL);
-        console.log(`API base URL successfully set to: ${baseURL}`);
-      });
-    } else {
-      console.warn('Electron context not found. Running in browser mode or preload script failed.');
-      // Set default backend URL for browser mode (Docker or local development)
-      const backendURL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8000/api';
-      apiService.setBaseURL(backendURL);
-      console.log(`API base URL set to browser mode default: ${backendURL}`);
-    }
-  }, []);
 
   const handleFileSelect = (doc: Document | null) => {
     setCurrentDocument(doc);

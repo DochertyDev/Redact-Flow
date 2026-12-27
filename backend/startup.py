@@ -79,63 +79,46 @@ except Exception:
     logger.error("✗ Failed to import app")
     sys.exit(1)
 
+
 def main():
-    """
-    Main entry point for the backend server.
-    """
-    logger.info("Starting main() function")
-    
-    # Get configuration from environment variables with defaults
-    host = os.environ.get('REDACTFLOW_HOST', '127.0.0.1')
-    port = int(os.environ.get('REDACTFLOW_PORT', '8000'))
-    
-    logger.info(f"Configuration: host={host}, port={port}")
-    
-    # Check if port is available, if not, try the next one
+    import secrets
     import socket
-    def is_port_available(port):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            try:
-                s.bind((host, port))
-                return True
-            except OSError:
-                return False
-    
-    # Find an available port starting from the default
-    original_port = port
-    max_attempts = 10
-    for attempt in range(max_attempts):
-        if is_port_available(port):
-            logger.info(f"Port {port} is available")
-            break
-        logger.warning(f"Port {port} is in use, trying {port + 1}")
-        port += 1
-    else:
-        logger.error(f"Could not find an available port after {max_attempts} attempts starting from {original_port}")
-        sys.exit(1)
-    
-    # Write the actual port to a file so Electron can read it
-    port_file = os.path.join(os.path.dirname(sys.executable), 'backend.port')
-    try:
-        with open(port_file, 'w') as f:
-            f.write(str(port))
-    except Exception:
-        logger.warning("Could not write port file")
-    
-    logger.info(f"Starting uvicorn server on {host}:{port}")
-    
-    # Run the uvicorn server
-    try:
-        uvicorn.run(
-            app,
-            host=host,
-            port=port,
-            log_level="info",
-            access_log=False,
-        )
-    except Exception:
-        logger.error("Error running uvicorn")
-        sys.exit(1)
+
+    from starlette.middleware.cors import CORSMiddleware
+    from starlette.responses import Response
+
+    # Only this desktop entry point accepts the file renderer's opaque origin.
+    # Never rely on Origin alone to identify the renderer.
+    token = secrets.token_hex(32).encode("ascii")
+
+    async def authenticated(scope, receive, send):
+        if scope["type"] == "http":
+            supplied = dict(scope["headers"]).get(b"x-redactflow-session", b"")
+            if not secrets.compare_digest(supplied, token):
+                return await Response(status_code=403)(scope, receive, send)
+        await app(scope, receive, send)
+
+    desktop = CORSMiddleware(
+        authenticated,
+        allow_origins=["null", "file://", "http://localhost:5173"],
+        allow_methods=["GET", "POST", "DELETE"],
+        allow_headers=["Content-Type", "X-RedactFlow-Session"],
+    )
+
+    class DesktopServer(uvicorn.Server):
+        async def startup(self, sockets=None):
+            await super().startup(sockets=sockets)
+            if self.started:
+                # stdout is a private pipe to Electron. Logging stays on stderr.
+                print(f"RF1 {listener.getsockname()[1]} {token.decode('ascii')}", flush=True)
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        if os.name == "nt":
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        listener.bind(("127.0.0.1", 0))
+        config = uvicorn.Config(desktop, access_log=False, lifespan="on", ws="none")
+        DesktopServer(config).run(sockets=[listener])
+
 
 if __name__ == "__main__":
     try:

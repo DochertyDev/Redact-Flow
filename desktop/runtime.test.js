@@ -11,14 +11,19 @@ const { setTimeout: delay } = require('node:timers/promises');
 const frontend = createRequire(path.resolve(__dirname, '../frontend/package.json'));
 const { _electron } = frontend('@playwright/test');
 
-test('Linux package passes the child port through the isolated preload and stops the child', async t => {
+test('Linux package scans after reload with a read-only backend directory and stops the child', async t => {
   assert.equal(process.platform, 'linux');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'redactflow-runtime-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const desktop = path.join(root, 'desktop');
+  const unpacked = path.join(desktop, 'dist/linux-unpacked');
+  const installed = path.join(unpacked, 'resources/backend');
+  t.after(() => {
+    if (fs.existsSync(installed)) fs.chmodSync(installed, 0o755);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
   // No production Node dependencies. Prevent Builder from running a second install.
   fs.mkdirSync(path.join(desktop, 'node_modules'), { recursive: true });
-  for (const file of ['main.js', 'preload.js', 'package.json']) {
+  for (const file of ['main.js', 'backend.js', 'preload.js', 'package.json']) {
     fs.copyFileSync(path.join(__dirname, file), path.join(desktop, file));
   }
   fs.cpSync(path.resolve(__dirname, '../frontend/dist'), path.join(desktop, 'renderer'), { recursive: true });
@@ -26,22 +31,40 @@ test('Linux package passes the child port through the isolated preload and stops
   // Keep the synthetic child out of both the checkout and any real backend build.
   const backend = path.join(root, 'backend/dist/redactflow-backend');
   fs.mkdirSync(backend, { recursive: true });
+  fs.writeFileSync(path.join(backend, 'backend.port'), '8000');
   fs.writeFileSync(path.join(backend, 'redactflow-backend.exe'), `#!/usr/bin/env node
     const fs = require('node:fs');
-    fs.writeFileSync(__dirname + '/backend.port', '18073');
+    const token = require('node:crypto').randomBytes(32).toString('hex');
+    const server = require('node:http').createServer(async (req, res) => {
+      res.setHeader('Access-Control-Allow-Origin', req.headers.origin || 'null');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-RedactFlow-Session');
+      if (req.method === 'OPTIONS') return res.end();
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      if (req.url !== '/api/sanitize' || req.headers['x-redactflow-session'] !== token ||
+          JSON.parse(body).text !== 'synthetic@example.com') return res.writeHead(403).end();
+      res.end(JSON.stringify({
+        revision: 1, processing_time_ms: 1, token_map_id: '00000000-0000-4000-8000-000000000001',
+        sanitized_text: '[EMAIL_ADDRESS_1]', tokens: [{
+          token: '[EMAIL_ADDRESS_1]', original_value: 'synthetic@example.com',
+          start: 0, end: 21, entity_type: 'EMAIL_ADDRESS', score: 1
+        }]
+      }));
+    });
+    server.listen(0, '127.0.0.1', () => console.log('RF1', server.address().port, token));
     process.on('SIGTERM', () => {
-      fs.writeFileSync(__dirname + '/stopped', 'yes');
+      fs.writeFileSync(process.env.HOME + '/stopped', 'yes');
       process.exit(0);
     });
-    console.error('Uvicorn running on http://127.0.0.1:18073');
-    setInterval(() => {}, 1000);
   `, { mode: 0o755 });
 
   execFileSync(path.join(__dirname, 'node_modules/.bin/electron-builder'), [
     '--dir', '--publish', 'never', '--config.electronDist=' + path.dirname(require('electron'))
   ], { cwd: desktop, stdio: 'inherit' });
 
-  const unpacked = path.join(desktop, 'dist/linux-unpacked');
+  fs.chmodSync(installed, 0o555);
+  fs.chmodSync(path.join(installed, 'backend.port'), 0o444);
+
   const app = await _electron.launch({
     executablePath: path.join(unpacked, 'redactflow-desktop'),
     args: ['--ozone-platform=headless', '--user-data-dir=' + path.join(root, 'profile')],
@@ -49,18 +72,33 @@ test('Linux package passes the child port through the isolated preload and stops
   });
   try {
     const page = await app.firstWindow();
+    page.setDefaultTimeout(10000);
     await page.getByRole('heading', { name: 'RedactFlow' }).waitFor();
     assert.equal(await app.evaluate(() => process.versions.electron), require('./package.json').devDependencies.electron);
-    assert.deepEqual(await page.evaluate(async () => [
-      typeof require, typeof process, await window.electron.getBackendPort(),
-      typeof window.electron.onBackendPort(() => {})
-    ]), ['undefined', 'undefined', 18073, 'undefined']);
-    assert.ok((await page.consoleMessages()).some(message =>
-      message.text().includes('API base URL successfully set to: http://127.0.0.1:18073/api')));
+    assert.deepEqual(await page.evaluate(() => [
+      typeof require, typeof process, typeof window.electron.getBackendSession
+    ]), ['undefined', 'undefined', 'function']);
+    await page.reload();
+    // A stale web default must be cancelled by Electron before reaching HTTP.
+    const blocked = page.waitForEvent('requestfailed', {
+      predicate: request => request.url() === 'http://127.0.0.1:8000/api/health',
+      timeout: 3000
+    });
+    await page.evaluate(() => fetch('http://127.0.0.1:8000/api/health').catch(() => null));
+    assert.match((await blocked).failure().errorText, /BLOCKED_BY_CLIENT/);
+    await page.locator('input[type=file]').setInputFiles({
+      name: 'sample.txt', mimeType: 'text/plain', buffer: Buffer.from('synthetic@example.com')
+    });
+    // Headless Ozone may have a zero-sized viewport. Wait for the file read
+    // before dispatching a DOM click without pointer hit testing.
+    await page.locator('button:enabled').filter({ hasText: 'Proceed to Sanitization' }).dispatchEvent('click');
+    await page.getByRole('button', { name: 'Sanitize', exact: true }).dispatchEvent('click');
+    await page.getByText('[EMAIL_ADDRESS_1]').first().waitFor({ timeout: 8000 });
+    assert.equal(fs.readFileSync(path.join(installed, 'backend.port'), 'utf8'), '8000');
   } finally {
     await app.close();
   }
-  const stopped = path.join(unpacked, 'resources/backend/stopped');
+  const stopped = path.join(root, 'stopped');
   for (let i = 0; i < 50 && !fs.existsSync(stopped); i++) await delay(100);
   assert.equal(fs.readFileSync(stopped, 'utf8'), 'yes');
 });
