@@ -9,6 +9,9 @@ async function scan(page: Page, text: string) {
     name: 'Ferry booking.txt', mimeType: 'text/plain', buffer: Buffer.from(text),
   });
   await page.getByRole('button', { name: 'Proceed to Sanitization' }).click();
+  await expect(page.getByRole('heading', { name: 'Ferry booking.txt' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Change document' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Restore reply' })).toBeDisabled();
   await page.getByRole('button', { name: 'Sanitize', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Export review' })).toBeVisible();
   return page.getByRole('region', { name: 'Original text' });

@@ -108,7 +108,7 @@ test('zero findings still require approval and reset forgets it', async ({ page 
     await expect(button(page, 'Download Sanitized File')).toBeDisabled();
     await approval(page).check();
     await expect(button(page, 'Copy Sanitized Text')).toBeEnabled();
-    await button(page, 'Previous Step').click();
+    await button(page, 'Change document').click();
     await expect(page.getByLabel('Outgoing text', { exact: true })).toHaveCount(0);
     if (!i) {
       await page.locator('input[type=file]').setInputFiles({

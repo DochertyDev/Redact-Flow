@@ -58,7 +58,7 @@ test('an older reply restores after adding and retiring an earlier same-type mar
   await output.getByText('[US_SSN_2]', { exact: true }).click();
   await page.getByRole('button', { name: 'Keep visible' }).click();
   await expect(output).toHaveText('🙂 🧭 SSN: [US_SSN_1].');
-  await page.getByRole('button', { name: 'Next Step' }).click();
+  await page.getByRole('button', { name: 'Restore reply' }).click();
   await select(page);
   await page.locator('input[type="file"]').setInputFiles({
     name: 'reply.txt', mimeType: 'text/plain', buffer: Buffer.from(payload),

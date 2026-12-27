@@ -22,7 +22,6 @@ export const ReviewPanel: React.FC = () => {
     failReview,
     popupState,
     openPopup,
-
     setSelectionRange,
     isLoading,
     beginRequest,
@@ -54,6 +53,11 @@ export const ReviewPanel: React.FC = () => {
   const [selected, setSelected] = useState<TokenInfo | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [hint, setHint] = useState('');
+  const title = useRef<HTMLHeadingElement>(null);
+  React.useEffect(() => {
+    // A retained outgoing preview owns focus when returning from Restore.
+    if (!useAppStore.getState().prepared) title.current?.focus();
+  }, []);
   const originalTextRef = useRef<HTMLDivElement>(null);
   const manualButton = useRef<HTMLButtonElement>(null);
   const selector = useRef<HTMLTextAreaElement>(null);
@@ -211,7 +215,7 @@ export const ReviewPanel: React.FC = () => {
       <section className="review-page" aria-label="Document review">
         <div className="review-column">
           <div className="review-title">
-            <h2>{currentDocument?.filename === 'original_text.txt' ? 'Original text' : currentDocument?.filename}</h2>
+            <h2 ref={title} tabIndex={-1}>{currentDocument?.filename === 'original_text.txt' ? 'Original text' : currentDocument?.filename}</h2>
             {!!sanitizedText && <button disabled={!canExport || selecting} aria-haspopup="dialog"
               onClick={() => list.current?.showModal()}><EyeOff size={16} />{tokens.length} hidden</button>}
           </div>

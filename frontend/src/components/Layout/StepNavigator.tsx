@@ -21,10 +21,10 @@ export const StepNavigator: React.FC = () => {
         </h1>
         <nav aria-label="Document steps">
           <span aria-current="step"><FilePenLine size={17} />Review</span>
-          <button aria-label="Next Step" aria-describedby="restore-label" onClick={goToNextStep}
-            disabled={!canAdvance(state)}><Replace size={17} /><span id="restore-label">Restore reply</span></button>
+          <button onClick={goToNextStep}
+            disabled={!canAdvance(state)}><Replace size={17} />Restore reply</button>
         </nav>
-        <button aria-label="Previous Step" title="Return to input and clear this review"
+        <button title="Return to input and clear this review"
           disabled={isLoading || !!revertingToken || !!state.popupState}
           onClick={goToPreviousStep}><ArrowLeft size={18} />Change document</button>
       </header>
