@@ -15,7 +15,7 @@ if (process.isMainFrame) {
   methods.onLoss = callback => {
     const listener = () => callback();
     ipcRenderer.on('rf-lost', listener);
-    return () => ipcRenderer.removeListener('rf-lost', listener);
+    return () => { ipcRenderer.removeListener('rf-lost', listener); };
   };
   contextBridge.exposeInMainWorld('electron', methods);
 }

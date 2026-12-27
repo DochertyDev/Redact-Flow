@@ -12,7 +12,8 @@ const renderer = pathToFileURL(app.isPackaged
 function startWorker(onLoss) {
   const directory = app.isPackaged ? path.join(process.resourcesPath, 'backend')
     : path.join(__dirname, '..', 'backend', 'dist', 'redactflow-backend');
-  const child = spawn(path.join(directory, 'redactflow-backend.exe'), [], {
+  const name = process.platform === 'win32' ? 'redactflow-backend.exe' : 'redactflow-backend';
+  const child = spawn(path.join(directory, name), [], {
     cwd: directory, stdio: ['pipe','pipe','ignore'], windowsHide: true
   });
   return launchBackend(child, onLoss);

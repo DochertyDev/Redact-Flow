@@ -6,19 +6,11 @@ try {
 const { spawn } = require('node:child_process');
 const { launchBackend } = require('../desktop/backend');
 const child = spawn('./dist/redactflow-backend/redactflow-backend.exe', [], {
-  stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true
+  stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true
 });
-child.stderr.resume();
 const backend = launchBackend(child);
-backend.ready.then(async () => {
-  const { port, token } = backend.current();
-  const url = `http://127.0.0.1:${port}/api/health`;
-  const options = { redirect: 'error', signal: AbortSignal.timeout(5000) };
-  if ((await fetch(url, options)).status !== 403) throw new Error();
-  const response = await fetch(url, {
-    ...options, headers: { 'X-RedactFlow-Session': token }
-  });
-  if (!response.ok || (await response.json()).status !== 'healthy') throw new Error();
+backend.ready.then(ready => {
+  if (!ready) throw new Error();
   console.log('Packaged backend health check passed.');
 }).catch(() => {
   console.error('Packaged backend health check failed.');

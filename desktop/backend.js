@@ -5,7 +5,8 @@ const str = x => typeof x === 'string' && x.isWellFormed();
 const count = x => Number.isSafeInteger(x) && x >= 0;
 const namespace = x => str(x) && /^[0-9a-f]{32}$/.test(x);
 const retained = x => Array.isArray(x) && x.length <= 10 && x.every(namespace) && new Set(x).size === x.length;
-const report = x => ['altered','unknown','repairable','first_line','unused','missing_repeats'].every(k => count(x?.[k]));
+const reportKeys = ['altered','unknown','repairable','first_line','unused','missing_repeats'];
+const report = x => fields(x,reportKeys) && reportKeys.every(k => count(x[k]));
 const errors = { INVALID_REQUEST:422, TOKEN_MAP_NOT_FOUND:404, EXPORT_UNAVAILABLE:404,
   EXPORT_TOO_LARGE:413, INVALID_REPLY:409, TOKEN_EDIT_CONFLICT:409, MANUAL_TOKEN_OVERLAP:400, INVALID_TOKEN_RANGE:400 };
 
@@ -57,7 +58,8 @@ function validInput(op, data) {
 
 function valid(op, input, status, data) {
   if (!data || typeof data !== 'object') return false;
-  if (status !== 200) return Number.isInteger(status) && str(data.code) &&
+  if (status !== 200) return op !== 'health' && Number.isInteger(status) && str(data.code) &&
+    (fields(data,['code']) || fields(data,['code','details'])) &&
     Object.hasOwn(errors, data.code) && errors[data.code] === status &&
     (data.details == null || (data.code === 'INVALID_REPLY' && report(data.details)));
   switch (op) {
@@ -66,17 +68,22 @@ function valid(op, input, status, data) {
       count(data.revision) && data.revision > 0 && count(data.expires_in_ms) && retained(data.retained);
     case 'discard': case 'confirm': return !Array.isArray(data) && !Object.keys(data).length;
     case 'scan': case 'manual': case 'revert':
-      return count(data.revision) && data.revision > 0 && str(data.sanitized_text) &&
+      return fields(data, ['revision','sanitized_text','token_map_id','tokens','processing_time_ms','additional_occurrences']) &&
+        (data.additional_occurrences === null || count(data.additional_occurrences)) &&
+        count(data.revision) && data.revision > 0 && str(data.sanitized_text) &&
         Number.isFinite(data.processing_time_ms) && str(data.token_map_id) &&
         uuid(data.token_map_id) &&
         (op === 'scan' ? data.revision === 1 : data.token_map_id === input.token_map_id) &&
-        Array.isArray(data.tokens) && data.tokens.every(t => count(t?.start) && count(t.end) &&
+        Array.isArray(data.tokens) && data.tokens.every(t =>
+          fields(t,['start','end','score','entity_type','original_value','token']) && count(t.start) && count(t.end) &&
           t.end > t.start && str(t.original_value) && str(t.token) && str(t.entity_type) && Number.isFinite(t.score));
-    case 'prepare': return data.revision === input.revision && count(data.revision) &&
+    case 'prepare': return fields(data,['revision','namespace','payload','retained','limit']) &&
+      data.revision === input.revision && count(data.revision) &&
       namespace(data.namespace) && str(data.payload) && data.limit === 10 &&
       retained(data.retained) && data.retained.includes(data.namespace);
     case 'retained': return retained(data);
-    case 'restore': return report(data.report) && !data.report.altered && !data.report.unknown &&
+    case 'restore': return fields(data,['report','replacements','detokenized_text','processing_time_ms']) &&
+      report(data.report) && !data.report.altered && !data.report.unknown &&
       count(data.replacements) && str(data.detokenized_text) && Number.isFinite(data.processing_time_ms);
     default: return false;
   }

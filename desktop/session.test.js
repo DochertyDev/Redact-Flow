@@ -32,14 +32,14 @@ test('frozen session, expiry, reload, cancellation and death', {timeout:120000},
     if (name !== 'node:child_process') return require(name);
     return {spawn(exe,args,opts) {
       starts++;
-      child = spawn(process.platform === 'win32' ? exe : exe.replace(/\.exe$/,''),args,{
+      child = spawn(exe,args,{
         ...opts, env:{...process.env,TOKEN_MAP_TTL_SECONDS:'3'}
       });
       return child;
     }};
   };
   const run = name => compileFunction(readFileSync(path.join(__dirname,name),'utf8'),
-    ['require','__dirname','process'])(modules,__dirname,{isMainFrame:true});
+    ['require','__dirname','process'])(modules,__dirname,{isMainFrame:true, platform:process.platform});
   t.after(()=>app.emit('before-quit'));
   run('main.js');
   await delay(0);
@@ -52,6 +52,10 @@ test('frozen session, expiry, reload, cancellation and death', {timeout:120000},
   const win = {location:{protocol:'file:'},electron:bridge};
   compileFunction(code,['require','module','window'])(frontend,mod,win);
   const {apiService:api,SessionExpired,ReplyMismatch,ExportUnavailable} = mod.exports;
+  win.electron = undefined;
+  await assert.rejects(api.checkHealth(), /Local processing stopped/);
+  assert.equal(starts,0);
+  win.electron = bridge;
   assert.equal(handlers.get('rf-open')({...event,senderFrame:{url:frame.url}}),null);
   assert.equal(handlers.get('rf-open')({...event,sender:{}}),null);
   const source = ' \t😀e\u0301\r\nqzxv synthetic@example.com [OLD_1]\r\nsynthetic@example.com\u00a0 \r\n';
@@ -73,7 +77,8 @@ test('frozen session, expiry, reload, cancellation and death', {timeout:120000},
   assert.ok((await restore()).detokenized_text === 'reply\r\n'+source);
   const recent = [];
   for(let i=0;i<10;i++) recent.push((await api.prepare(id,3,source,reverted.tokens)).namespace);
-  assert.ok((await api.retainedExports(id)).every((ns,i)=>ns===recent[i]));
+  const retained = await api.retainedExports(id);
+  assert.ok(retained.length === recent.length && retained.every((ns,i)=>ns===recent[i]));
   await assert.rejects(restore(),ExportUnavailable);
   const live = await api.sessionStatus(id);
   assert.equal(live.retained.length,10);
@@ -88,7 +93,8 @@ test('frozen session, expiry, reload, cancellation and death', {timeout:120000},
   run('preload.js');
   win.electron=bridge;
   const pending = api.sanitize(source);
-  await delay(50);
+  await delay(0);
+  assert.equal(starts,2);
   const stopped = once(child,'close');
   await bridge.cancel();
   await assert.rejects(pending);
@@ -96,7 +102,8 @@ test('frozen session, expiry, reload, cancellation and death', {timeout:120000},
   let lost=0;
   bridge.onLoss(()=>lost++);
   const interrupted = api.sanitize(source);
-  await delay(50);
+  await delay(0);
+  assert.equal(starts,3);
   child.kill('SIGKILL');
   await assert.rejects(interrupted);
   assert.equal(lost,1);

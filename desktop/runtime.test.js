@@ -40,29 +40,27 @@ test('Linux package scans after reload with a read-only backend directory and st
   const backend = path.join(root, 'backend/dist/redactflow-backend');
   fs.mkdirSync(backend, { recursive: true });
   fs.writeFileSync(path.join(backend, 'backend.port'), '8000');
-  fs.writeFileSync(path.join(backend, 'redactflow-backend.exe'), `#!/usr/bin/env node
+  fs.writeFileSync(path.join(backend, 'redactflow-backend'), `#!/usr/bin/env node
     const fs = require('node:fs');
-    const token = require('node:crypto').randomBytes(32).toString('hex');
-    const server = require('node:http').createServer(async (req, res) => {
-      res.setHeader('Access-Control-Allow-Origin', req.headers.origin || 'null');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-RedactFlow-Session');
-      if (req.method === 'OPTIONS') return res.end();
-      let body = '';
-      for await (const chunk of req) body += chunk;
-      if (req.url !== '/api/sanitize' || req.headers['x-redactflow-session'] !== token ||
-          JSON.parse(body).text !== 'synthetic@example.com') return res.writeHead(403).end();
-      res.end(JSON.stringify({
-        revision: 1, processing_time_ms: 1, token_map_id: '00000000-0000-4000-8000-000000000001',
+    fs.writeFileSync(process.env.HOME + '/worker.pid', String(process.pid));
+    let buffer = Buffer.alloc(0);
+    process.stdin.on('data', chunk => {
+      buffer = Buffer.concat([buffer,chunk]);
+      if (buffer.length < 4 || buffer.length < 4 + buffer.readUInt32BE()) return;
+      const [version,epoch,seq,op,input] = JSON.parse(buffer.subarray(4));
+      buffer = Buffer.alloc(0);
+      if (op !== 'health' && (op !== 'scan' || input.text !== 'synthetic@example.com')) process.exit(1);
+      const result = op === 'health' ? {status:'healthy'} : {
+        revision: 1, processing_time_ms: 1, additional_occurrences: null, token_map_id: '00000000-0000-4000-8000-000000000001',
         sanitized_text: '[EMAIL_ADDRESS_1]', tokens: [{
           token: '[EMAIL_ADDRESS_1]', original_value: 'synthetic@example.com',
           start: 0, end: 21, entity_type: 'EMAIL_ADDRESS', score: 1
         }]
-      }));
-    });
-    server.listen(0, '127.0.0.1', () => console.log('RF1', server.address().port, token));
-    process.on('SIGTERM', () => {
-      fs.writeFileSync(process.env.HOME + '/stopped', 'yes');
-      process.exit(0);
+      };
+      const body = Buffer.from(JSON.stringify([version,epoch,seq,op,200,result]));
+      const header = Buffer.alloc(4);
+      header.writeUInt32BE(body.length);
+      process.stdout.write(Buffer.concat([header,body]));
     });
   `, { mode: 0o755 });
 
@@ -89,8 +87,8 @@ test('Linux package scans after reload with a read-only backend directory and st
     await page.getByRole('heading', { name: 'RedactFlow' }).waitFor();
     assert.equal(await app.evaluate(() => process.versions.electron), require('./package.json').devDependencies.electron);
     assert.deepEqual(await page.evaluate(() => [
-      typeof require, typeof process, typeof window.electron.getBackendSession
-    ]), ['undefined', 'undefined', 'function']);
+      typeof require, typeof process, typeof window.electron.scan, typeof window.electron.getBackendSession
+    ]), ['undefined', 'undefined', 'function', 'undefined']);
     await page.reload();
     // A stale web default must be cancelled by Electron before reaching HTTP.
     const blocked = page.waitForEvent('requestfailed', {
@@ -111,7 +109,7 @@ test('Linux package scans after reload with a read-only backend directory and st
   } finally {
     await app.close();
   }
-  const stopped = path.join(root, 'stopped');
-  for (let i = 0; i < 50 && !fs.existsSync(stopped); i++) await delay(100);
-  assert.equal(fs.readFileSync(stopped, 'utf8'), 'yes');
+  const pid = Number(fs.readFileSync(path.join(root, 'worker.pid'), 'utf8'));
+  for (let i = 0; i < 50 && fs.existsSync('/proc/' + pid); i++) await delay(100);
+  assert.equal(fs.existsSync('/proc/' + pid), false);
 });

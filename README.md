@@ -283,17 +283,22 @@ and `npm ci --prefix desktop`, then change to `desktop`.
   that build before Electron Builder. The builder copies the backend directory
   separately into `resources/backend`. The desktop build does not use `desktop/web`.
 
-The bundled backend must be a console build with piped stdout available.
-Electron hides its window. Run `backend/test-backend.ps1` to check a prepared
-Windows backend before packaging. Rebuild both components together. The child
-keeps an OS-assigned loopback socket and reports readiness and a per-launch
-credential over stdout. Do not log or redirect that stream to disk. No handoff
-file is needed in the installation or Electron profile. Normal Electron
-profile storage still needs a writable user account. Restart the application
-if the backend stops. Closing the last window ends the session on all platforms.
+The desktop backend uses a console build with private stdin and stdout pipes.
+Electron hides its window. Rebuild both components together and run
+`backend/test-backend.ps1` before Windows packaging. Do not redirect the
+streams to disk. The desktop worker opens no HTTP listener. For local
+Electron development build the frontend first, then run `npm start` in
+`desktop`. Electron loads the local build and starts a worker for each scan.
+Cancel scan, reload, worker loss and closing the last window end that session.
+Keep the original. A new scan cannot recover an earlier reply.
 
 For standalone web development use the Uvicorn command above. The browser
 API setting does not configure the packaged renderer.
+
+After freezing the backend and installing frontend dependencies,
+`node --test desktop/session.test.js` from the repository root exercises
+synthetic edits, restore, expiry and worker loss against the built executable.
+It substitutes Electron events and does not launch Chromium.
 
 #### Linux desktop runtime smoke test
 
