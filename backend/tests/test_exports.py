@@ -141,3 +141,11 @@ def test_literal_prefix_collision_cannot_be_repaired(monkeypatch):
     with pytest.raises(InvalidReply) as rejected:
         snapshot.restore(literal)
     assert rejected.value.report.repairable == 0
+
+
+@pytest.mark.parametrize("prefix", ["x\ry\r", "x\ny\n", "x\r\ny\r\n", "x\r\ny\r"])
+def test_reply_line_numbers_preserve_file_endings(prefix):
+    snapshot = prepare_export(1, "literal", [])
+    with pytest.raises(InvalidReply) as rejected:
+        snapshot.restore(prefix + "[RF:broken]")
+    assert rejected.value.report.first_line == 3

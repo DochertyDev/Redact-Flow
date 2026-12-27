@@ -14,6 +14,18 @@ function utf16Boundaries(text: string): number[] {
   return boundaries;
 }
 
+// Mirror exports.py's _CANDIDATE when independently rebuilding literal gaps.
+// Python whitespace includes U+001C–001F and U+0085 but excludes U+FEFF.
+// Python decimal digits include non-ASCII scripts (only in the bare-ID rule).
+const space = String.raw`[\p{White_Space}\u001c-\u001f]`;
+const separator = String.raw`(?:${space}*[:：_-]|${space}+(?=[a-f0-9]{16}))`;
+const literalCandidate = new RegExp([
+  String.raw`[\[［{<]${space}*r${space}*f${separator}[^\[\]［］}>\r\n]*[\]］}>]?`,
+  String.raw`\[[^\[\]\r\n]+_[0-9]+\]`,
+  String.raw`rf${separator}${space}*[a-f0-9]{16,}`,
+  String.raw`[a-f0-9]{32}${space}*[:：_-]${space}*\p{Nd}+`,
+].join('|'), 'giu');
+
 const mapIdPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 
 function toReviewResponse(
@@ -231,7 +243,7 @@ class ApiService {
       if (!ids.has(value)) ids.set(value, ids.size + 1);
       return '[RF:' + data.namespace + ':' + ids.get(value) + ']';
     }
-    const gap = (value: string) => value.replace(/\[RF:[^[\]\r\n]*\]?|\[[^[\]\r\n]+_[0-9]+\]/gi, encode);
+    const gap = (value: string) => value.replace(literalCandidate, encode);
     let cursor = 0;
     const parts = [];
     for (const token of tokens) {

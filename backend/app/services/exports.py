@@ -71,7 +71,10 @@ class Export:
                 seen[token] += 1
                 continue
             if not first_line:
-                first_line = reply.count("\n", 0, match.start()) + 1
+                # Uploaded files retain CR and CRLF. Count each break once
+                # without normalizing the reply or changing replacement offsets.
+                end = match.start()
+                first_line = 1 + reply.count("\n", 0, end) + reply.count("\r", 0, end) - reply.count("\r\n", 0, end)
             if _TOKEN.fullmatch(token):
                 # Only the fixed introducer can vary. Even namespace case
                 # and leading zeros in an ordinal are identity changes.
