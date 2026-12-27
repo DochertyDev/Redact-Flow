@@ -1,0 +1,5 @@
+setuptools==80.9.0
+pyinstaller==6.16.0
+pyinstaller-hooks-contrib==2025.9
+# setuptools vendored jaraco.context imports this on Python 3.11.
+backports.tarfile==1.2.0

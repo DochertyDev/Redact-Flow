@@ -243,20 +243,37 @@ Once both are running, the application will typically be accessible in your web 
 
 ### Building the Desktop Installer
 
-**Windows packaging is blocked from a clean clone.** The backend build script
-requires `backend/backend.spec`, which is ignored and absent. The PowerShell
-script also uses a hard-coded checkout path and deletes previous build outputs.
-Do not run it as a clean-clone setup step.
+Use a disposable Windows checkout and Python 3.11.14 as in CI. From the
+repository root in PowerShell, create a fresh build environment. Installation
+requires network access. The freeze uses the installed packages only.
+
+```powershell
+py -3.11 -m venv backend\venv
+.\backend\venv\Scripts\Activate.ps1
+python -m pip install -r backend\requirements.txt -r backend\requirements-build.txt
+python -m pip check
+.\backend\build-backend.ps1
+```
+
+Stop on any error. PyInstaller replaces `backend/dist/redactflow-backend`.
+The script launches the result from a temporary directory and checks that
+startup completes after Presidio warms up. Keep the entire output directory,
+including `redactflow-backend.exe` and `_internal`, together. This check does
+not exercise Electron or an installed copy.
+
+The backend requirements pin Explosion's `en_core_web_lg` wheel by SHA-256.
+The spec includes the pipeline, package metadata and model notices
+(`LICENSE` and `LICENSES_SOURCES`), plus the repository license. The frozen
+email recognizer uses the public suffix snapshot shipped with `tldextract`
+instead of refreshing it online. Refresh these assets through dependency
+updates and rebuilds.
 
 Use Node.js 24.22.3 as in CI for desktop tooling. Electron 45.8.2 requires
 Node.js 22.12 or newer. The first development launch may download Electron
 separately from `npm ci`. Run `npx --no-install install-electron` from
 `desktop` to fetch it in advance. Builder can also download packaging assets.
 
-For a Windows build with a separately prepared, trusted backend from the same
-revision, place the **entire** PyInstaller output directory at
-`backend/dist/redactflow-backend/`, including `redactflow-backend.exe` and
-its runtime files. From the repository root, run `npm ci --prefix frontend`
+From the repository root, run `npm ci --prefix frontend`
 and `npm ci --prefix desktop`, then change to `desktop`.
 
 - `npm run build` checks for the executable, builds the frontend and replaces
