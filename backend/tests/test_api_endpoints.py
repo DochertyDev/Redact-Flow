@@ -464,3 +464,83 @@ def test_iban_label_alone_does_not_override_checksum(client):
     assert response.status_code == 200
     assert response.json()["tokens"] == []
     assert response.json()["sanitized_text"] == text
+
+
+def test_session_status_is_scoped_and_does_not_renew(client, monkeypatch):
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    now = 1000
+    monkeypatch.setattr("app.services.tokenmap_service.time", SimpleNamespace(time=lambda: now))
+    service = app.state.token_map_service
+    endpoint = "/api/session/status"
+    review = client.post("/api/sanitize", json={"text": "one@example.com"}).json()
+    ref = {"token_map_id": review["token_map_id"]}
+    issue(client, client.post("/api/sanitize", json={"text": "two@example.com"}).json())
+    assert client.post(endpoint, json=ref).json() == {
+        "revision": 1, "expires_in_ms": service.ttl_seconds * 1000, "retained": [],
+    }
+    now += 0.25
+    first = issue(client, review)
+    assert client.post("/api/detokenize", json=first).json()["detokenized_text"] == "one@example.com"
+    retained = [first["namespace"]]
+    assert client.post("/api/exports/retained", json=ref).json() == retained
+    assert client.post(endpoint, json=ref).json() == {
+        "revision": 1, "expires_in_ms": service.ttl_seconds * 1000 - 250, "retained": retained,
+    }
+    assert client.post("/api/tokens/revert", json={**ref, "token": review["tokens"][0]["token"]}).status_code == 200
+    now += service.ttl_seconds - 0.125
+    assert client.post(endpoint, json=ref).json() == {
+        "revision": 2, "expires_in_ms": 125, "retained": retained,
+    }
+    now += 0.125
+    expired = client.post(endpoint, json=ref)
+    assert expired.status_code == 404
+    assert expired.json() == client.post(endpoint, json={"token_map_id": str(uuid4())}).json()
+    assert expired.json()["code"] == "TOKEN_MAP_NOT_FOUND"
+
+
+@pytest.mark.parametrize("change", ["expire", "delete", "evict", "reuse", "edit", "expire_invalid"])
+def test_restore_rechecks_frozen_export_after_computation(client, monkeypatch, change):
+    from app.services.exports import Export
+    from app.services.tokenmap_service import MAX_EXPORTS
+
+    review = client.post("/api/sanitize", json={"text": "sample@example.com"}).json()
+    body = issue(client, review)
+    key = UUID(body["token_map_id"])
+    service = app.state.token_map_service
+    original = Export.restore
+    if change == "expire_invalid":
+        body["text"] += "[ID_1]"
+
+    def restore_then_change(snapshot, reply):
+        try:
+            return original(snapshot, reply)
+        finally:
+            entry = service.get_token_map_entry(key)
+            if change.startswith("expire"):
+                entry.expires_at = 0
+            elif change == "delete":
+                service.delete_token_map(key)
+            elif change in ("evict", "reuse"):
+                for _ in range(MAX_EXPORTS):
+                    service.issue_export(key, 1)
+                if change == "reuse":
+                    # Even an identical replacement must not authorize the old result.
+                    monkeypatch.setattr("app.services.exports.token_hex", lambda _: snapshot.namespace)
+                    replacement = service.issue_export(key, 1)
+                    assert replacement == snapshot and replacement is not snapshot
+            else:
+                assert service.update_token_map_entry_after_manual_tokenization(key, entry, entry.mappings, [])
+
+    monkeypatch.setattr(Export, "restore", restore_then_change)
+    result = client.post("/api/detokenize", json=body)
+    if change == "edit":
+        assert result.status_code == 200
+        assert result.json()["detokenized_text"] == "sample@example.com"
+    else:
+        assert result.status_code == 404
+        assert result.json()["code"] == ("EXPORT_UNAVAILABLE" if change in ("evict", "reuse") else "TOKEN_MAP_NOT_FOUND")
+        assert result.json()["details"] is None
+        assert "detokenized_text" not in result.json()
+        assert "sample@example.com" not in result.text

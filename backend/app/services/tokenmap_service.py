@@ -1,5 +1,6 @@
 import logging
 import time
+from dataclasses import dataclass
 from threading import Lock, Timer
 from typing import Dict, List, Optional
 from uuid import UUID, uuid4
@@ -21,6 +22,13 @@ class ExportUnavailable(Exception):
 
 class EditConflict(Exception):
     """The requested edit is incompatible with the current session."""
+
+
+@dataclass(frozen=True)
+class SessionStatus:
+    revision: int
+    expires_in_ms: int
+    retained: tuple[str, ...]
 
 
 class TokenMapData:
@@ -115,13 +123,29 @@ class TokenMapService:
         with self._lock:
             return self.token_maps.pop(token_map_id, None) is not None
 
+    def _live_entry_locked(self, token_map_id: UUID, now: float) -> Optional[TokenMapData]:
+        entry = self.token_maps.get(token_map_id)
+        if entry and now >= entry.expires_at:
+            del self.token_maps[token_map_id]
+            return None
+        return entry
+
     def get_token_map_entry(self, token_map_id: UUID) -> Optional[TokenMapData]:
         with self._lock:
-            entry = self.token_maps.get(token_map_id)
-            if entry and entry.is_expired():
-                del self.token_maps[token_map_id]
-                return None
-            return entry
+            return self._live_entry_locked(token_map_id, time.time())
+
+    def session_status(self, token_map_id: UUID) -> SessionStatus:
+        """Sample one live review and its retained identifiers without renewing it."""
+        with self._lock:
+            now = time.time()
+            entry = self._live_entry_locked(token_map_id, now)
+            if entry is None:
+                raise ExportUnavailable
+            return SessionStatus(
+                revision=entry.revision,
+                expires_in_ms=int((entry.expires_at - now) * 1000),
+                retained=tuple(item.namespace for item in entry.exports),
+            )
 
     def update_token_map_entry_after_manual_tokenization(
         self, token_map_id: UUID, expected: TokenMapData,
@@ -138,8 +162,8 @@ class TokenMapService:
         if retired_chars > MAX_RETIRED_CHARS:
             raise EditConflict
         with self._lock:
-            current = self.token_maps.get(token_map_id)
-            if current is None or current.is_expired():
+            current = self._live_entry_locked(token_map_id, time.time())
+            if current is None:
                 return False
             if current is not expected:
                 raise EditConflict
@@ -159,18 +183,29 @@ class TokenMapService:
         # Render outside the lock, then check liveness and revision at publication.
         snapshot = prepare_export(revision, entry.original_text, entry.tokens_info_raw)
         with self._lock:
-            current = self.token_maps.get(token_map_id)
-            if current is None or current.is_expired():
+            current = self._live_entry_locked(token_map_id, time.time())
+            if current is None:
                 raise ExportUnavailable
             if current is not entry or any(e.namespace == snapshot.namespace for e in entry.exports):
                 raise EditConflict
             entry.exports = (*entry.exports, snapshot)[-MAX_EXPORTS:]
             return snapshot
 
+    def _retained_export(self, token_map_id: UUID, namespace: str) -> Export:
+        with self._lock:
+            entry = self._live_entry_locked(token_map_id, time.time())
+            if entry is not None:
+                for snapshot in entry.exports:
+                    if snapshot.namespace == namespace:
+                        return snapshot
+            raise ExportUnavailable
+
     def restore_export(self, token_map_id: UUID, namespace: str, reply: str) -> Restoration:
-        entry = self.get_token_map_entry(token_map_id)
-        if entry is not None:
-            for snapshot in entry.exports:
-                if snapshot.namespace == namespace:
-                    return snapshot.restore(reply)
-        raise ExportUnavailable
+        snapshot = self._retained_export(token_map_id, namespace)
+        try:
+            return snapshot.restore(reply)
+        finally:
+            # Edits preserve frozen exports. Check identity, even before releasing
+            # an invalid-reply report, in case of eviction or namespace reuse.
+            if self._retained_export(token_map_id, namespace) is not snapshot:
+                raise ExportUnavailable
