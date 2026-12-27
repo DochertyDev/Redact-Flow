@@ -15,10 +15,14 @@ if (!fs.statSync(backendExePath, { throwIfNoEntry: false })?.isFile()) {
 // Step 1: Build the frontend
 console.log('\n=== Step 1: Building Frontend ===');
 
+const frontendPath = path.join(__dirname, '..', 'frontend');
+const frontendDistPath = path.join(frontendPath, 'dist');
 try {
+  // A successful no-op must not reuse output from a previous build.
+  fs.rmSync(frontendDistPath, { recursive: true, force: true });
   console.log('Running: npm run build in frontend directory...');
   execSync('npm run build', {
-    cwd: path.join(__dirname, '..', 'frontend'),
+    cwd: frontendPath,
     stdio: 'inherit'
   });
   console.log('✓ Frontend build complete');
@@ -29,7 +33,6 @@ try {
 
 // Step 2: Copy frontend build to desktop/renderer
 console.log('\n=== Step 2: Copying Frontend Build ===');
-const frontendDistPath = path.join(__dirname, '..', 'frontend', 'dist');
 const desktopRendererPath = path.join(__dirname, 'renderer');
 
 if (!fs.statSync(path.join(frontendDistPath, 'index.html'), { throwIfNoEntry: false })?.isFile()) {
@@ -37,13 +40,14 @@ if (!fs.statSync(path.join(frontendDistPath, 'index.html'), { throwIfNoEntry: fa
   process.exit(1);
 }
 
-// Remove old renderer directory if it exists
-if (fs.existsSync(desktopRendererPath)) {
-  console.log('Removing old renderer directory...');
+// Copy beside renderer so a failed copy cannot expose a partial build.
+// Replacing a non-empty directory requires a separate removal on Windows.
+const staging = fs.mkdtempSync(path.join(__dirname, 'renderer-stage-'));
+try {
+  fs.cpSync(frontendDistPath, staging, { recursive: true });
   fs.rmSync(desktopRendererPath, { recursive: true, force: true });
+  fs.renameSync(staging, desktopRendererPath);
+} finally {
+  fs.rmSync(staging, { recursive: true, force: true });
 }
-
-// Copy frontend dist to desktop/renderer
-console.log('Copying frontend build to desktop/renderer...');
-fs.cpSync(frontendDistPath, desktopRendererPath, { recursive: true });
 console.log('✓ Frontend copied to renderer directory');

@@ -22,6 +22,9 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24.22.3'
+      - name: Test desktop build scripts
+        working-directory: desktop
+        run: npm test
       - name: Install backend and hash-pinned English spaCy model
         working-directory: backend
         run: |
