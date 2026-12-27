@@ -464,3 +464,38 @@ def test_iban_label_alone_does_not_override_checksum(client):
     assert response.status_code == 200
     assert response.json()["tokens"] == []
     assert response.json()["sanitized_text"] == text
+
+
+def test_inventory_and_repeated_accounts_in_review(client):
+    text = "Inventory ID: 000000000\n🔎 Account: 000000001\nAccount: 000000001"
+    review = client.post("/api/sanitize", json={"text": text}).json()
+    assert review["sanitized_text"] == (
+        "Inventory ID: 000000000\n🔎 Account: [US_BANK_ACCOUNT_NUMBER_1]\n"
+        "Account: [US_BANK_ACCOUNT_NUMBER_1]"
+    )
+    assert [(row["start"], row["end"]) for row in review["tokens"]] == [
+        (start, start + 9) for start in (text.index("000000001"), text.rindex("000000001"))
+    ]
+
+
+@pytest.mark.parametrize("field", [
+    "SKU #000000000", "  stock No. 000000000\r\n", "Order reference: 000000000",
+    "Catalog number 000000000", "Item ID: 000000000",
+])
+def test_bank_selection_skips_standalone_inventory_fields(client, field):
+    review = client.post("/api/sanitize", json={
+        "text": field, "presidio_config": {"entities": ["US_BANK_ACCOUNT_NUMBER"]},
+    }).json()
+    assert review["tokens"] == []
+    assert review["sanitized_text"] == field
+
+
+def test_bank_selection_preserves_shared_values_and_ambiguous_context(client):
+    text = "SKU: 000000001\nChecking acct #000000001\nInventory account: 000000002"
+    review = client.post("/api/sanitize", json={
+        "text": text, "presidio_config": {"entities": ["US_BANK_ACCOUNT_NUMBER"]},
+    }).json()
+    assert review["sanitized_text"] == (
+        "SKU: [US_BANK_ACCOUNT_NUMBER_1]\nChecking acct #[US_BANK_ACCOUNT_NUMBER_1]\n"
+        "Inventory account: [US_BANK_ACCOUNT_NUMBER_2]"
+    )

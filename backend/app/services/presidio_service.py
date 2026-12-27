@@ -4,12 +4,44 @@ from collections import defaultdict
 from copy import copy
 from typing import Dict, List, Optional, Tuple
 
-from presidio_analyzer import AnalyzerEngine, RecognizerResult
+from presidio_analyzer import AnalyzerEngine, Pattern, PatternRecognizer, RecognizerResult
 from presidio_anonymizer import AnonymizerEngine
 
 logger = logging.getLogger(__name__)
 
 PLACEHOLDER = re.compile(r"\[[^\[\]\r\n]+_[0-9]+\]")
+
+
+class BankAccountRecognizer(PatternRecognizer):
+    # Only exclude an entire, explicitly non-financial field. A generic
+    # reference or a nearby inventory word is ambiguous.
+    _inventory_field = re.compile(
+        r"^[ \t]*(?:inventory|item|sku|stock|catalog|order reference)"
+        r"(?:[ \t]+(?:id|number|no\.?))?(?:[ \t]*[:#][ \t]*|[ \t]+)"
+        r"(?P<value>\d{9})[ \t]*\r?$",
+        re.IGNORECASE | re.MULTILINE,
+    )
+
+    def __init__(self):
+        super().__init__(
+            supported_entity="US_BANK_ACCOUNT_NUMBER",
+            patterns=[Pattern(name="Bank Account Pattern (9 digits)", regex=r"\b\d{9}\b", score=0.99)],
+            name="Custom Bank Account Recognizer",
+        )
+
+    def analyze(self, text, entities, nlp_artifacts=None, regex_flags=None):
+        matches = super().analyze(text, entities, nlp_artifacts, regex_flags)
+        if not matches:
+            return matches
+
+        inventory = {m.start("value") for m in self._inventory_field.finditer(text)}
+        if not inventory:
+            return matches
+
+        # A repeated value may also be an account. Keep every occurrence
+        # if any candidate appears outside the excluded fields.
+        protected = {text[m.start:m.end] for m in matches if m.start not in inventory}
+        return [m for m in matches if text[m.start:m.end] in protected]
 
 
 class PresidioService:
@@ -20,8 +52,6 @@ class PresidioService:
     def __init__(self, supported_entities: List[str]):
         # --- Phase 4: Advanced Conflict Resolution and Recognizer Tuning ---
         from presidio_analyzer.recognizer_registry import RecognizerRegistry
-        from presidio_analyzer.pattern import Pattern
-        from presidio_analyzer.pattern_recognizer import PatternRecognizer
 
         registry = RecognizerRegistry()
         registry.load_predefined_recognizers(languages=["en"])
@@ -48,14 +78,7 @@ class PresidioService:
             name="Labelled SSN Recognizer",
         ))
 
-        # Add a custom recognizer for 9-digit bank account numbers with a higher score.
-        bank_acct_pattern = Pattern(name="Bank Account Pattern (9 digits)", regex=r"\b\d{9}\b", score=0.99) # Score increased
-        custom_bank_acct_recognizer = PatternRecognizer(
-            supported_entity="US_BANK_ACCOUNT_NUMBER",
-            patterns=[bank_acct_pattern],
-            name="Custom Bank Account Recognizer"
-        )
-        registry.add_recognizer(custom_bank_acct_recognizer)
+        registry.add_recognizer(BankAccountRecognizer())
 
         # Initialize the AnalyzerEngine with our custom registry
         try:
