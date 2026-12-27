@@ -38,7 +38,7 @@ interface AppStore extends AppState {
   setLlmOutput: (output: string) => void;
   setDetokenizedText: (text: string) => void;
   activeCopy: symbol | null;
-  copyText: (text: string, onSuccess: () => void) => Promise<void>;
+  copyText: (text: string, onSuccess: () => void, onFailure?: () => void) => Promise<void>;
   activeRequest: symbol | null;
   beginRequest: (revertingToken?: string | null) => { current: () => boolean; finish: () => void };
   setError: (error: string | null) => void;
@@ -159,14 +159,15 @@ export const useAppStore = create<AppStore>((set, get) => ({
   setDetokenizedText: (text) => set({ detokenizedText: text }),
   // Clipboard writes do not lock navigation. Only the latest copy in this
   // view owns feedback, independent of cleanup notices from older sessions.
-  copyText: async (text, onSuccess) => {
+  copyText: async (text, onSuccess, onFailure) => {
     const activeCopy = Symbol();
     set({ activeCopy, error: null, successMessage: null });
     try {
       await navigator.clipboard.writeText(text);
     } catch {
       if (get().activeCopy === activeCopy) {
-        set({ activeCopy: null, error: 'Failed to copy text to clipboard.' });
+        set({ activeCopy: null, error: onFailure ? null : 'Failed to copy text to clipboard.' });
+        onFailure?.();
       }
       return;
     }
@@ -193,9 +194,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
   closePopup: () => set({ popupState: null, selectionRange: null }),
   setSelectionRange: (range) => set({ selectionRange: range }),
   goToNextStep: () => {
-    const { currentStep } = get();
+    const { currentStep, activeCopy } = get();
+    if (currentStep === 3 && activeCopy) return;
     if (canAdvance(get())) {
-      set({ activeCopy: null, error: null, successMessage: null, currentStep: currentStep + 1, popupState: null, selectionRange: null });
+      set({ activeCopy: null, error: null, successMessage: null, detokenizedText: '', currentStep: currentStep + 1, popupState: null, selectionRange: null });
     }
   },
   goToPreviousStep: () => {

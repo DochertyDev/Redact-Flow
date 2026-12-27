@@ -73,18 +73,23 @@ function App() {
         <ol className="text-gray-600 space-y-2 list-none">
           <li><span className="font-bold">1.</span> Choose the matching export. Upload the LLM output as a file or paste it directly.</li>
           <li><span className="font-bold">2.</span> Click `Detokenize` to restore original values and review the results.</li>
-          <li><span className="font-bold">3.</span> Download the file.</li>
+          <li><span className="font-bold">3.</span> Copy or download the sensitive result as needed. Choose Finish to hide the preview.</li>
         </ol>
       ),
     },
     4: {
-      header: "Restored text",
+      header: "Preview hidden",
       description: <p className="text-gray-600">Starting over clears the current session. Keep your original and check your copy or download first.</p>,
       centered: true,
     },
   };
 
-  // handleProceedToDownload is no longer needed
+  const stepHeading = React.useRef<HTMLHeadingElement>(null);
+  const previousStep = React.useRef(currentStep);
+  useEffect(() => {
+    if (currentStep >= 3 || previousStep.current === 4) stepHeading.current?.focus();
+    previousStep.current = currentStep;
+  }, [currentStep]);
 
   const renderStepComponent = () => {
     switch (currentStep) {
@@ -109,7 +114,7 @@ function App() {
         {stepContent[currentStep] && (
           <>
             <div className="flex items-center justify-center gap-2 mb-6">
-              <h2 className="text-2xl font-bold text-gray-800 text-center">{stepContent[currentStep].header}</h2>
+              <h2 ref={stepHeading} tabIndex={-1} className="scroll-mt-24 text-2xl font-bold text-gray-800 text-center">{stepContent[currentStep].header}</h2>
               <button
                 onClick={() => setIsDescriptionExpanded(!isDescriptionExpanded)}
                 className="text-green-500 hover:text-green-600 transition-colors focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-opacity-50 rounded"

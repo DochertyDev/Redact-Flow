@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useDropzone, FileRejection } from 'react-dropzone';
 import { FileText, UploadCloud, XCircle, Download, WandSparkles, Type, Upload, Copy } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
@@ -13,14 +13,31 @@ import type { ReplyReport } from '../../types';
 
 export const DetokenizationView: React.FC = () => {
   const [namespace, selectExport] = useState('');
-  const { activeCopy, setSuccessMessage, exports, retainExports, tokenMapId, detokenizedText, llmOutput, isLoading, copyText, beginRequest, setLlmOutput: updateReply, setDetokenizedText, setError, failReview, currentDocument, goToNextStep } = useAppStore();
+  const { activeCopy, exports, retainExports, tokenMapId, detokenizedText, llmOutput, isLoading, copyText, beginRequest, setLlmOutput: updateReply, setDetokenizedText, setError, failReview, currentDocument, goToNextStep } = useAppStore();
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [pastedText, setPastedText] = useState<string>(llmOutput);
   const [errorFile, setErrorFile] = useState<string | null>(null);
   const [inputMode, setInputMode] = useState<'upload' | 'paste'>(llmOutput ? 'paste' : 'upload');
   const [report, setReport] = useState<ReplyReport | null>(null);
+  const resultHeading = useRef<HTMLHeadingElement>(null);
+  const [feedback, setFeedback] = useState<{ id: number; message: string; failed: boolean } | null>(null);
+  // Replace the live region child even for consecutive identical requests.
+  const feedbackId = useRef(0);
+  const notify = (message: string, failed = false) => {
+    setFeedback({ id: ++feedbackId.current, message, failed });
+  };
+  useEffect(() => {
+    if (detokenizedText) resultHeading.current?.focus();
+  }, [detokenizedText]);
+  useEffect(() => {
+    if (!feedback || feedback.failed) return;
+    const timer = window.setTimeout(() => setFeedback(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+
   const setLlmOutput = useCallback((text: string) => {
+    setFeedback(null);
     setReport(null);
     updateReply(text);
   }, [updateReply]);
@@ -123,6 +140,7 @@ export const DetokenizationView: React.FC = () => {
   const handleDetokenize = async () => {
     if (!llmOutput || !tokenMapId || !namespace || isLoading) return;
 
+    setFeedback(null);
     setReport(null);
     setDetokenizedText('');
     const request = beginRequest();
@@ -157,30 +175,32 @@ export const DetokenizationView: React.FC = () => {
     setLlmOutput(fixed);
   };
 
-  const canShare = !!detokenizedText && !!currentDocument && !isLoading && !activeCopy;
+  const hasResult = !!detokenizedText && !!currentDocument && !isLoading;
+  const canShare = hasResult && !activeCopy;
   const handleDownloadDetokenized = () => {
     if (!canShare) return;
     try {
       downloadTextFile(detokenizedText, 'restored.txt');
-      goToNextStep();
-      setSuccessMessage('Sensitive download requested. Check your browser for completion.');
+      notify('Sensitive download requested. Check your browser for completion.');
     } catch {
-      setError('Could not start the download. Check your browser and try again.');
+      notify('Could not start the download. Check your browser and try again.', true);
     }
   };
 
   const handleCopyDetokenized = () => {
-    if (canShare) void copyText(detokenizedText, () => {
-      goToNextStep();
-      setSuccessMessage('Sensitive restored text copied to clipboard.');
-    });
+    if (!canShare) return;
+    setFeedback(null);
+    void copyText(detokenizedText,
+      () => notify('Sensitive restored text copied to clipboard.'),
+      () => notify('Failed to copy text to clipboard. Try again or download the file.', true),
+    );
   };
 
   return (
     <div className="animate-fade-in h-full">
       <div className="mx-6 mb-4 text-sm">
         <label>Matching export
-          <select className="mx-2 p-2 max-w-full" disabled={isLoading} value={namespace} onChange={event => {
+          <select className="block mt-1 mb-2 p-2 max-w-full" disabled={isLoading} value={namespace} onChange={event => {
             selectExport(event.target.value);
             setLlmOutput(llmOutput);
           }}>
@@ -271,7 +291,7 @@ export const DetokenizationView: React.FC = () => {
               <span>{errorFile}</span>
             </div>
           )}
-          <div className="glass-panel p-4 rounded-lg overflow-auto text-gray-700 whitespace-pre-wrap h-48">
+          <div className="glass-panel p-4 rounded-lg overflow-auto text-gray-700 whitespace-pre-wrap [overflow-wrap:anywhere] h-48">
             {llmOutput || 'Upload or paste LLM output to see content here...'}
           </div>
         </div>
@@ -279,7 +299,7 @@ export const DetokenizationView: React.FC = () => {
 
       <Card className="flex-1 min-w-0 p-6 flex flex-col min-h-[450px]">
         <div className="flex justify-between items-center mb-4 flex-wrap gap-2">
-          <h2 className="text-xl font-bold text-gray-800">Restored text</h2>
+          <h2 ref={resultHeading} tabIndex={-1} className="scroll-mt-24 text-xl font-bold text-gray-800">Restored text</h2>
           <div className="flex items-center gap-2">
             <Button onClick={handleDetokenize} loading={isLoading} disabled={!namespace || !llmOutput || !tokenMapId || isLoading}>
               {isLoading ? (
@@ -316,14 +336,33 @@ export const DetokenizationView: React.FC = () => {
             {detokenizedText || 'Restored text will appear here.'}
           </div>
           <div className="flex gap-2 flex-wrap">
-            <Button small onClick={handleCopyDetokenized} disabled={!canShare} variant="secondary">
+            <Button small onClick={handleCopyDetokenized} disabled={!hasResult}
+              aria-disabled={!canShare} className="min-h-11 aria-disabled:opacity-50" variant="secondary">
               <Copy className="mr-2" size={16} />Copy sensitive text
             </Button>
-            <Button small onClick={handleDownloadDetokenized} disabled={!canShare} variant="secondary">
+            <Button small className="min-h-11" onClick={handleDownloadDetokenized} disabled={!canShare} variant="secondary">
               <Download className="mr-2" size={16} />Download sensitive file
             </Button>
           </div>
+          {detokenizedText && (
+            <div className="min-h-14 text-sm">
+              <div role="status" aria-atomic="true">
+                {activeCopy ? 'Copying…' : feedback && !feedback.failed && (
+                  <p key={feedback.id} className="rounded-lg bg-emerald-100 px-3 py-2 text-emerald-950">{feedback.message}</p>
+                )}
+              </div>
+              {feedback?.failed && <p key={feedback.id} role="alert" className="rounded-lg bg-red-100 px-3 py-2 text-red-950">{feedback.message}</p>}
+            </div>
+          )}
         </div>
+        {detokenizedText && (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+            <p id="finish-note" className="flex-1 min-w-[12rem] text-sm text-gray-700">
+              Finish hides this preview. You can return to your reply until you start over.
+            </p>
+            <Button onClick={goToNextStep} disabled={!canShare} aria-describedby="finish-note">Finish</Button>
+          </div>
+        )}
       </Card>
       </div>
     </div>

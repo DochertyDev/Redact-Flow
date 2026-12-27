@@ -58,6 +58,7 @@ RedactFlow
 2. Compare the original and proposed redactions. Mark missed details manually and check the entire result. Repeated placeholders link mentions, and context can still identify people.
 3. Confirm the masks and any reverted text you want to keep visible. Choose **Prepare export**. Review and approve the full outgoing text even if nothing was detected, then use Copy or Download (`sanitized.txt`). The editable review uses internal labels that cannot restore a reply. You decide whether to send anything to an external service.
 4. Select the matching export by revision and the identifier shown in its placeholders. Paste or load the reply and choose **Detokenize**. Verify the sensitive preview before copying or downloading (`restored.txt`). This requires intact placeholders and the matching live map. Keep your original.
+5. Copy and Download leave the result visible. Check your browser for download completion. **Finish** hides the preview. Use **Previous Step** to recover the reply or **Start Over** to clear the session and request deletion of its token map.
 
 ### Architecture and Data Flow
 
