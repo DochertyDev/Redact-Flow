@@ -172,17 +172,42 @@ function validNamespaces(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id));
 }
 
+declare global {
+  interface Window {
+    electron?: {
+      getBackendSession: () => Promise<{ port: number; token: string } | null>;
+    };
+  }
+}
+
 class ApiService {
   private api: AxiosInstance;
 
   constructor() {
     this.api = axios.create({
-      baseURL: '', // This will be set dynamically by the App component
       timeout: 90000, // 90 seconds timeout
       headers: {
         'Content-Type': 'application/json',
       },
     });
+    if (typeof window !== 'undefined' && (window.location.protocol === 'file:' || window.electron)) {
+      // Resolve on every request, including the first request after reload.
+      // A missing preload or stopped child must never select the web API.
+      this.api.interceptors.request.use(async config => {
+        const session = await window.electron?.getBackendSession();
+        if (!session || !Number.isInteger(session.port) || session.port < 1 || session.port > 65535 ||
+            typeof session.token !== 'string' || !/^[a-f0-9]{64}$/.test(session.token)) {
+          throw new Error('Desktop backend unavailable.');
+        }
+        config.baseURL = `http://127.0.0.1:${session.port}/api`;
+        config.headers.set('X-RedactFlow-Session', session.token);
+        config.adapter = 'fetch';
+        config.fetchOptions = { redirect: 'error' };
+        return config;
+      });
+    } else if (typeof window !== 'undefined') {
+      this.api.defaults.baseURL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8000/api';
+    }
     this.api.interceptors.response.use(
       (response) => response,
       (error: AxiosError<ErrorResponse>) => {
@@ -218,8 +243,9 @@ class ApiService {
     );
   }
 
+  // Node-based contract tests supply their own loopback server.
   public setBaseURL(baseURL: string) {
-    this.api.defaults.baseURL = baseURL;
+    if (typeof window === 'undefined') this.api.defaults.baseURL = baseURL;
   }
 
   public async sanitize(text: string, config?: PresidioConfig): Promise<SanitizeResponse> {

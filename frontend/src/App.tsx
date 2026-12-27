@@ -9,39 +9,10 @@ import { DetokenizationView } from './components/Detokenize/DetokenizationView';
 import { DownloadPanel } from './components/Download/DownloadPanel';
 import { ManualTokenizationPopup } from './components/common/ManualTokenizationPopup';
 import { Document } from './types';
-import { apiService } from './services/api';
-
-// Extend the Window interface to include the electron property from preload.js
-declare global {
-  interface Window {
-    electron?: {
-      onBackendPort: (callback: (port: number) => void) => void;
-    };
-  }
-}
 
 function App() {
   const { currentStep, goToNextStep, setCurrentDocument, error, cleanupWarning, dismissCleanupWarning } = useAppStore();
   const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
-
-  useEffect(() => {
-    // This effect runs once when the app starts.
-    // It listens for the backend port provided by the main Electron process.
-    if (window.electron && window.electron.onBackendPort) {
-      window.electron.onBackendPort((port) => {
-        console.log(`Backend port received by renderer: ${port}`);
-        const baseURL = `http://127.0.0.1:${port}/api`;
-        apiService.setBaseURL(baseURL);
-        console.log(`API base URL successfully set to: ${baseURL}`);
-      });
-    } else {
-      console.warn('Electron context not found. Running in browser mode or preload script failed.');
-      // Set default backend URL for browser mode (Docker or local development)
-      const backendURL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8000/api';
-      apiService.setBaseURL(backendURL);
-      console.log(`API base URL set to browser mode default: ${backendURL}`);
-    }
-  }, []);
 
   const handleFileSelect = (doc: Document | null) => {
     setCurrentDocument(doc);
@@ -73,18 +44,23 @@ function App() {
         <ol className="text-gray-600 space-y-2 list-none">
           <li><span className="font-bold">1.</span> Choose the matching export. Upload the LLM output as a file or paste it directly.</li>
           <li><span className="font-bold">2.</span> Click `Detokenize` to restore original values and review the results.</li>
-          <li><span className="font-bold">3.</span> Download the file.</li>
+          <li><span className="font-bold">3.</span> Copy or download the sensitive result as needed. Choose Finish to hide the preview.</li>
         </ol>
       ),
     },
     4: {
-      header: "Restored text",
+      header: "Preview hidden",
       description: <p className="text-gray-600">Starting over clears the current session. Keep your original and check your copy or download first.</p>,
       centered: true,
     },
   };
 
-  // handleProceedToDownload is no longer needed
+  const stepHeading = React.useRef<HTMLHeadingElement>(null);
+  const previousStep = React.useRef(currentStep);
+  useEffect(() => {
+    if (currentStep >= 3 || previousStep.current === 4) stepHeading.current?.focus();
+    previousStep.current = currentStep;
+  }, [currentStep]);
 
   const renderStepComponent = () => {
     switch (currentStep) {
@@ -109,7 +85,7 @@ function App() {
         {stepContent[currentStep] && (
           <>
             <div className="flex items-center justify-center gap-2 mb-6">
-              <h2 className="text-2xl font-bold text-gray-800 text-center">{stepContent[currentStep].header}</h2>
+              <h2 ref={stepHeading} tabIndex={-1} className="scroll-mt-24 text-2xl font-bold text-gray-800 text-center">{stepContent[currentStep].header}</h2>
               <button
                 onClick={() => setIsDescriptionExpanded(!isDescriptionExpanded)}
                 className="text-green-500 hover:text-green-600 transition-colors focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-opacity-50 rounded"

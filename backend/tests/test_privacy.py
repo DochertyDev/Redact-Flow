@@ -101,7 +101,11 @@ def test_packaged_startup(tmp_path, monkeypatch, kind):
     elif kind == "hardlink":
         legacy.hardlink_to(neighbor)
     calls = []
-    monkeypatch.setattr(uvicorn, "run", lambda *args, **kwargs: calls.append(kwargs))
+    def record(server, sockets):
+        assert server.config.access_log is False
+        calls.append(sockets[0].getsockname())
+
+    monkeypatch.setattr(uvicorn.Server, "run", record)
     script = tmp_path / "startup.py"
     script.write_bytes((Path(__file__).parents[1] / "startup.py").read_bytes())
     runpy.run_path(str(script), run_name="__main__")
@@ -114,8 +118,8 @@ def test_packaged_startup(tmp_path, monkeypatch, kind):
         assert legacy.read_text() == content
     else:
         assert not legacy.exists()
-    assert calls[0]["access_log"] is False
-    assert (tmp_path / "backend.port").read_text().isdigit()
+    assert calls[0][0] == "127.0.0.1" and calls[0][1] > 0
+    assert not (tmp_path / "backend.port").exists()
 
 
 def test_analyzer_failure_does_not_return_original(client, caplog, monkeypatch):
