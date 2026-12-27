@@ -11,10 +11,10 @@ test('replacement and failed scans block both exports until successful retry', a
   await upload(page, 'synthetic@example.com');
   await button(page, 'Proceed to Sanitization').click();
   const sanitize = button(page, 'Sanitize');
-  const next = button(page, 'Next Step');
+  const next = button(page, 'Restore reply');
   await sanitize.click();
   await expect(page.getByText('[EMAIL_ADDRESS_1]').first()).toBeVisible();
-  await button(page, 'Previous Step').click();
+  await button(page, 'Change document').click();
   await upload(page, 'hello there');
   await button(page, 'Proceed to Sanitization').click();
   const alert = page.getByRole('alert');
@@ -35,8 +35,8 @@ test('replacement and failed scans block both exports until successful retry', a
     await expect(alert).not.toContainText('private-marker');
     if (failure === 'network') await expect(alert).toContainText('backend is running');
     if (failure === 'rejected') await expect(alert).toContainText('rejected');
-    await expect(page.locator('.glass-panel.cursor-text')).toHaveText('hello there');
-    await expect(page.getByText('Sanitized Document', { exact: true })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Original text' })).toHaveText('hello there');
+    await expect(page.getByText('Masked draft', { exact: true })).toHaveCount(0);
     for (const action of ['Copy Sanitized Text', 'Download Sanitized File']) {
       await expect(button(page, action)).toHaveCount(0);
     }
@@ -77,7 +77,7 @@ test('editing, retrying and expiry invalidate restored output', async ({ page })
   const response = await scan;
   const { token_map_id } = await response.json();
   const payload = await prepare(page);
-  await button(page, 'Next Step').click();
+  await button(page, 'Restore reply').click();
   await select(page);
   await button(page, 'Switch to Paste Text').click();
   await page.locator('textarea').fill(payload);
@@ -96,11 +96,11 @@ test('editing, retrying and expiry invalidate restored output', async ({ page })
   await restore.click();
   await expect(page.getByRole('alert')).toContainText(/expired/i);
   await expect(page.getByText('reply synthetic@example.com', { exact: true })).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Original Document' })).toBeVisible();
-  await expect(button(page, 'Next Step')).toBeDisabled();
+  await expect(page.getByRole('region', { name: 'Original text' })).toBeVisible();
+  await expect(button(page, 'Restore reply')).toBeDisabled();
   await button(page, 'Sanitize').click();
   await prepare(page);
-  await expect(button(page, 'Next Step')).toBeEnabled();
+  await expect(button(page, 'Restore reply')).toBeEnabled();
 });
 
 test('a pending or failed review change cannot export the previous scan', async ({ page }) => {
@@ -119,14 +119,15 @@ test('a pending or failed review change cannot export the previous scan', async 
     await route.abort();
   });
   await page.getByText('[EMAIL_ADDRESS_1]', { exact: true }).first().click();
+  await page.getByRole('button', { name: 'Keep visible' }).click();
   await expect(copy).toBeDisabled();
   await expect(page.getByText('[EMAIL_ADDRESS_1]', { exact: true })).not.toBeVisible();
   await expect(download).toBeDisabled();
-  await expect(button(page, 'Previous Step')).toBeDisabled();
+  await expect(button(page, 'Change document')).toBeDisabled();
   if (process.env.PENDING_SCREENSHOT) {
     await page.screenshot({ path: process.env.PENDING_SCREENSHOT });
   }
-  await expect(button(page, 'Next Step')).toBeDisabled();
+  await expect(button(page, 'Restore reply')).toBeDisabled();
   release();
   await expect(page.getByRole('alert')).toContainText('Sanitize again');
   await expect(copy).toHaveCount(0);
@@ -140,7 +141,7 @@ test('overlapping reads cannot replace a newer reply during restoration', async 
   await button(page, 'Proceed to Sanitization').click();
   await button(page, 'Sanitize').click();
   const payload = await prepare(page);
-  await button(page, 'Next Step').click();
+  await button(page, 'Restore reply').click();
   await select(page);
   const input = page.locator('input[type=file]');
   await input.evaluate((element, payload) => {
@@ -188,7 +189,7 @@ test('a same-map manual response missing the selection blocks sharing', async ({
   expect(original.tokens).toEqual([]);
   await page.route('**/api/tokens/manual', route => route.fulfill({ json: original }));
   await prepare(page);
-  await page.locator('.glass-panel.cursor-text span').first().evaluate(span => {
+  await page.getByRole('region', { name: 'Original text' }).locator('span').first().evaluate(span => {
     window.getSelection()!.selectAllChildren(span);
     span.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   });
@@ -196,10 +197,10 @@ test('a same-map manual response missing the selection blocks sharing', async ({
   await input.fill('ID');
   await input.press('Enter');
   await expect(page.getByRole('alert')).toContainText('Sanitize again');
-  await expect(button(page, 'Next Step')).toBeDisabled();
+  await expect(button(page, 'Restore reply')).toBeDisabled();
   await expect(button(page, 'Copy Sanitized Text')).toHaveCount(0);
   await expect(button(page, 'Download Sanitized File')).toHaveCount(0);
-  await expect(page.locator('.glass-panel.cursor-text')).toHaveText('sample');
+  await expect(page.getByRole('region', { name: 'Original text' })).toHaveText('sample');
 });
 
 test('a revert that renumbers a retained token blocks export', async ({ page }) => {
@@ -217,8 +218,9 @@ test('a revert that renumbers a retained token blocks export', async ({ page }) 
     await route.fulfill({ response, json: data });
   });
   await page.getByText('[EMAIL_ADDRESS_1]', { exact: true }).first().click();
+  await page.getByRole('button', { name: 'Keep visible' }).click();
   await expect(page.getByRole('alert')).toContainText('Sanitize again');
-  await expect(button(page, 'Next Step')).toBeDisabled();
+  await expect(button(page, 'Restore reply')).toBeDisabled();
   await expect(button(page, 'Copy Sanitized Text')).toHaveCount(0);
   await expect(button(page, 'Download Sanitized File')).toHaveCount(0);
 });
@@ -230,7 +232,7 @@ test('only issued occurrences can revert and an earlier export still restores', 
   await button(page, 'Proceed to Sanitization').click();
   await button(page, 'Sanitize').click();
   await prepare(page);
-  await page.locator('.glass-panel.cursor-text span').first().evaluate(span => {
+  await page.getByRole('region', { name: 'Original text' }).locator('span').first().evaluate(span => {
     const node = span.firstChild!;
     const start = node.textContent!.indexOf('pilot');
     window.getSelection()!.setBaseAndExtent(node, start, node, start + 5);
@@ -239,12 +241,10 @@ test('only issued occurrences can revert and an earlier export still restores', 
   const input = page.getByPlaceholder(/Entity Type/);
   await input.fill('ID');
   await input.press('Enter');
-  const output = page.locator('.glass-card').filter({
-    has: page.getByRole('heading', { name: 'Sanitized Document' }),
-  }).locator('.glass-panel');
+  const output = page.getByRole('region', { name: 'Masked draft' });
   const exported = '🙂 [ID_1] [ID_2] [ID_2]';
   await expect(output).toHaveText(exported);
-  await expect(output.locator('.cursor-pointer')).toHaveText(['[ID_2]', '[ID_2]']);
+  await expect(output.getByRole('button')).toHaveText(['[ID_2]', '[ID_2]']);
   const reverts: string[] = [];
   page.on('request', request => {
     if (request.url().endsWith('/tokens/revert')) reverts.push(request.postDataJSON().token);
@@ -262,9 +262,10 @@ test('only issued occurrences can revert and an earlier export still restores', 
   await page.mouse.click(point.x, point.y);
   const payload = await prepare(page);
   await output.getByText('[ID_2]', { exact: true }).last().click();
+  await page.getByRole('button', { name: 'Keep all 2 visible' }).click();
   await expect(output).toHaveText(original);
   expect(reverts).toEqual(['[ID_2]']);
-  await button(page, 'Next Step').click();
+  await button(page, 'Restore reply').click();
   await select(page, 2);
   await upload(page, payload);
   await button(page, 'Detokenize').click();
@@ -277,8 +278,9 @@ test('a manual response cannot reuse a retired placeholder for a different value
   await button(page, 'Proceed to Sanitization').click();
   await button(page, 'Sanitize').click();
   await page.getByText('[EMAIL_ADDRESS_1]', { exact: true }).first().click();
-  const source = page.locator('.glass-panel.cursor-text');
-  await expect(source.locator('.token-highlight')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Keep visible' }).click();
+  const source = page.getByRole('region', { name: 'Original text' });
+  await expect(source.getByRole('button')).toHaveCount(0);
   await expect(button(page, 'Prepare export')).toBeDisabled();
   await page.getByLabel('Keep all listed text visible').check();
   await prepare(page);
@@ -299,7 +301,7 @@ test('a manual response cannot reuse a retired placeholder for a different value
   await input.fill('EMAIL_ADDRESS');
   await input.press('Enter');
   await expect(page.getByRole('alert')).toContainText('Sanitize again');
-  await expect(button(page, 'Next Step')).toBeDisabled();
+  await expect(button(page, 'Restore reply')).toBeDisabled();
   await expect(button(page, 'Copy Sanitized Text')).toHaveCount(0);
   await expect(button(page, 'Download Sanitized File')).toHaveCount(0);
 });

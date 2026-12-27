@@ -26,7 +26,15 @@ test('Linux package scans after reload with a read-only backend directory and st
   for (const file of ['main.js', 'backend.js', 'preload.js', 'package.json']) {
     fs.copyFileSync(path.join(__dirname, file), path.join(desktop, file));
   }
-  fs.cpSync(path.resolve(__dirname, '../frontend/dist'), path.join(desktop, 'renderer'), { recursive: true });
+  const frontendDir = path.resolve(__dirname, '../frontend');
+  // Inter 4.001 (rsms/inter@66647c0bb) and its Fontsource distribution
+  // carry different copyright notices. Ship both complete OFL texts.
+  const notices = ['licenses/Inter.txt', 'licenses/Inter-Fontsource.txt'];
+  for (const file of notices) {
+    assert.deepEqual(fs.readFileSync(path.join(frontendDir, 'dist', file)),
+      fs.readFileSync(path.join(frontendDir, 'public', file)), file);
+  }
+  fs.cpSync(path.join(frontendDir, 'dist'), path.join(desktop, 'renderer'), { recursive: true });
 
   // Keep the synthetic child out of both the checkout and any real backend build.
   const backend = path.join(root, 'backend/dist/redactflow-backend');
@@ -71,6 +79,11 @@ test('Linux package scans after reload with a read-only backend directory and st
     env: { ...process.env, HOME: root, XDG_CONFIG_HOME: root }
   });
   try {
+    for (const file of notices) {
+      const packaged = await app.evaluate(({ app }, name) =>
+        process.getBuiltinModule('fs').readFileSync(app.getAppPath() + '/renderer/' + name, 'utf8'), file);
+      assert.equal(packaged, fs.readFileSync(path.join(frontendDir, 'public', file), 'utf8'), file);
+    }
     const page = await app.firstWindow();
     page.setDefaultTimeout(10000);
     await page.getByRole('heading', { name: 'RedactFlow' }).waitFor();

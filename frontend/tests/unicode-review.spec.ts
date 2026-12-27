@@ -10,8 +10,8 @@ test('review, manually redact and revert across UTF-16 boundaries', async ({ pag
   });
   await page.getByRole('button', { name: 'Proceed to Sanitization' }).click();
   await page.getByRole('button', { name: 'Sanitize', exact: true }).click();
-  const source = page.locator('.glass-panel.cursor-text');
-  const highlights = source.locator('.token-highlight');
+  const source = page.getByRole('region', { name: 'Original text' });
+  const highlights = source.getByRole('button');
   await expect(highlights).toHaveText(['123-45-6789']);
 
   // Use a real DOM selection within the first segment of the highlighted text.
@@ -24,12 +24,11 @@ test('review, manually redact and revert across UTF-16 boundaries', async ({ pag
   const input = page.getByPlaceholder(/Entity Type/);
   await input.fill('ID');
   await input.press('Enter');
-  const output = page.locator('.glass-card').filter({
-    has: page.getByRole('heading', { name: 'Sanitized Document' }),
-  }).locator('.glass-panel');
+  const output = page.getByRole('region', { name: 'Masked draft' });
   await expect(output).toHaveText('🙂 [ID_1] SSN: [US_SSN_1].');
   await expect(highlights).toHaveText([selected, '123-45-6789']);
   await output.getByText('[ID_1]', { exact: true }).click();
+  await page.getByRole('button', { name: 'Keep visible' }).click();
   await expect(output).toHaveText(`🙂 ${selected} SSN: [US_SSN_1].`);
   await expect(highlights).toHaveText(['123-45-6789']);
 });
@@ -42,11 +41,9 @@ test('an older reply restores after adding and retiring an earlier same-type mar
   });
   await page.getByRole('button', { name: 'Proceed to Sanitization' }).click();
   await page.getByRole('button', { name: 'Sanitize', exact: true }).click();
-  const output = page.locator('.glass-card').filter({
-    has: page.getByRole('heading', { name: 'Sanitized Document' }),
-  }).locator('.glass-panel');
+  const output = page.getByRole('region', { name: 'Masked draft' });
   await expect(output).toHaveText('🙂 🧭 SSN: [US_SSN_1].');
-  await page.locator('.glass-panel.cursor-text span').first().evaluate(span => {
+  await page.getByRole('region', { name: 'Original text' }).locator('span').first().evaluate(span => {
     const node = span.firstChild!;
     const start = node.textContent!.indexOf('🧭');
     window.getSelection()!.setBaseAndExtent(node, start, node, start + 2);
@@ -59,8 +56,9 @@ test('an older reply restores after adding and retiring an earlier same-type mar
   await expect(output).toHaveText(reply);
   const payload = await prepare(page);
   await output.getByText('[US_SSN_2]', { exact: true }).click();
+  await page.getByRole('button', { name: 'Keep visible' }).click();
   await expect(output).toHaveText('🙂 🧭 SSN: [US_SSN_1].');
-  await page.getByRole('button', { name: 'Next Step' }).click();
+  await page.getByRole('button', { name: 'Restore reply' }).click();
   await select(page);
   await page.locator('input[type="file"]').setInputFiles({
     name: 'reply.txt', mimeType: 'text/plain', buffer: Buffer.from(payload),
