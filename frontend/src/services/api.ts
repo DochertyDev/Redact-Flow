@@ -15,16 +15,28 @@ function utf16Boundaries(text: string): number[] {
 }
 
 // Mirror exports.py's _CANDIDATE when independently rebuilding literal gaps.
-// Python whitespace includes U+001C–001F and U+0085 but excludes U+FEFF.
-// Python decimal digits include non-ASCII scripts (only in the bare-ID rule).
-const space = String.raw`[\p{White_Space}\u001c-\u001f]`;
-const separator = String.raw`(?:${space}*[:：_-]|${space}+(?=[a-f0-9]{16}))`;
+// Pin Python 3.11 whitespace and Unicode 17.0 Nd zeroes independent of
+// browser Unicode data. Only the bare-ID rule accepts non-ASCII digits.
+const space = String.raw`[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]`;
+const zeros = [
+  0x30, 0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66,
+  0xbe6, 0xc66, 0xce6, 0xd66, 0xde6, 0xe50, 0xed0, 0xf20, 0x1040,
+  0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90, 0x1b50, 0x1bb0,
+  0x1c40, 0x1c50, 0xa620, 0xa8d0, 0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0,
+  0xff10, 0x104a0, 0x10d30, 0x10d40, 0x11066, 0x110f0, 0x11136, 0x111d0, 0x112f0,
+  0x11450, 0x114d0, 0x11650, 0x116c0, 0x116d0, 0x116da, 0x11730, 0x118e0, 0x11950,
+  0x11bf0, 0x11c50, 0x11d50, 0x11da0, 0x11de0, 0x11f50, 0x16130, 0x16a60, 0x16ac0,
+  0x16b50, 0x16d70, 0x1ccf0, 0x1d7ce, 0x1d7d8, 0x1d7e2, 0x1d7ec, 0x1d7f6, 0x1e140,
+  0x1e2f0, 0x1e4f0, 0x1e5f1, 0x1e950, 0x1fbf0,
+];
+const decimal = '[' + zeros.map(z => String.fromCodePoint(z) + '-' + String.fromCodePoint(z + 9)).join('') + ']';
+const separator = String.raw`(?:${space}*[:：_-]|${space}+(?=[a-fA-F0-9]{16}))`;
 const literalCandidate = new RegExp([
-  String.raw`[\[［{<]${space}*r${space}*f${separator}[^\[\]［］}>\r\n]*[\]］}>]?`,
+  String.raw`[\[［{<]${space}*[Rr]${space}*[Ff]${separator}[^\[\]［］}>\r\n]*[\]］}>]?`,
   String.raw`\[[^\[\]\r\n]+_[0-9]+\]`,
-  String.raw`rf${separator}${space}*[a-f0-9]{16,}`,
-  String.raw`[a-f0-9]{32}${space}*[:：_-]${space}*\p{Nd}+`,
-].join('|'), 'giu');
+  String.raw`[Rr][Ff]${separator}${space}*[a-fA-F0-9]{16,}`,
+  String.raw`[a-fA-F0-9]{32}${space}*[:：_-]${space}*${decimal}+`,
+].join('|'), 'gu');
 
 const mapIdPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 

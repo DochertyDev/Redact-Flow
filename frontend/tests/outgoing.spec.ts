@@ -237,11 +237,15 @@ for (const scenario of ['deleted', 'expired', 'evicted', 'offline', 'invalid', '
 }
 
 test('reserved literals survive approval, file handoff and exact restoration', async ({ page }) => {
+  // Decimal scripts added in Unicode 15, 16 and 17, including a mixed run.
+  const bare = 'aBcDeF'.repeat(5) + 'ab\u001c：\u2009';
+  const recent = bare + '\u{11de0}\u{11f51}\u{10d42}٣4';
   const literals = [
     '[RF:example:1]', '［RF:example:1］', '{RF:example:1}', '<R\u0085f ：example>',
     '[ID_1]', 'RF:abcdefabcdefabcd', 'abcdefabcdefabcdefabcdefabcdefab:٣', '［RF:example:1］',
+    recent, bare + '0', recent,
   ];
-  const prefix = '  🧭 e\u0301\t\r\n';
+  const prefix = '  🧭 e\u0301\t\r\n' + bare + '²\ufeff ';
   const source = prefix + literals.join('  ') + '\rcontact@example.com\n ';
   await scan(page, source);
   await page.getByLabel('Mask all highlighted matches').check();
@@ -251,7 +255,7 @@ test('reserved literals survive approval, file handoff and exact restoration', a
   expect(response.status()).toBe(200);
   const { namespace, payload } = await response.json();
   const token = (n: number) => '[RF:' + namespace + ':' + n + ']';
-  expect(payload).toBe(prefix + [1, 2, 3, 4, 5, 6, 7, 2].map(token).join('  ') + '\r' + token(8) + '\n ');
+  expect(payload).toBe(prefix + [1, 2, 3, 4, 5, 6, 7, 2, 8, 9, 8].map(token).join('  ') + '\r' + token(10) + '\n ');
   const preview = page.getByLabel('Outgoing text', { exact: true });
   await expect(preview).toBeVisible();
   expect(await preview.textContent()).toBe(payload);
@@ -267,8 +271,8 @@ test('reserved literals survive approval, file handoff and exact restoration', a
   const upload = page.locator('input[type=file]');
   const restore = button(page, 'Detokenize');
   const download = button(page, 'Download sensitive file');
-  for (const bad of ['{RF:broken}', '[RF:' + (namespace[0] === 'a' ? 'b' : 'a').repeat(32) + ':1]']) {
-    await upload.setInputFiles({ name: 'reply.txt', mimeType: 'text/plain', buffer: Buffer.from(token(8) + '\r\r' + bad) });
+  for (const bad of [recent, '{RF:broken}', '[RF:' + (namespace[0] === 'a' ? 'b' : 'a').repeat(32) + ':1]']) {
+    await upload.setInputFiles({ name: 'reply.txt', mimeType: 'text/plain', buffer: Buffer.from(token(10) + '\r\r' + bad) });
     await restore.click();
     await expect(page.getByRole('alert')).toContainText('Nothing restored · Check line 3');
     await expect(download).toBeDisabled();

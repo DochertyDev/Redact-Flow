@@ -149,3 +149,26 @@ def test_reply_line_numbers_preserve_file_endings(prefix):
     with pytest.raises(InvalidReply) as rejected:
         snapshot.restore(prefix + "[RF:broken]")
     assert rejected.value.report.first_line == 3
+
+
+def test_reserved_decimal_repertoire_and_exact_identity():
+    # Python 3.11 knows Unicode 14. Include each decimal block added through 17.
+    newer = (0x11F50, 0x1E4F0, 0x10D40, 0x116D0, 0x116DA, 0x11BF0,
+             0x16130, 0x16D70, 0x1CCF0, 0x1E5F1, 0x11DE0)
+    digits = {chr(i) for i in range(0x110000) if chr(i).isdecimal()}
+    digits.update(chr(z + n) for z in newer for n in range(10))
+    assert len(digits) == 770
+    stem = "Ab" * 16 + "\u001f：\u0085"
+    values = [stem + digit for digit in sorted(digits)]
+    suffix = "\r\n" + stem + "² " + "a" * 32 + ":\ufeff1\t"
+    source = " ".join(values) + suffix
+    snapshot = prepare_export(1, source, [])
+    issued = [f"[RF:{snapshot.namespace}:{i}]" for i in range(1, 771)]
+    assert snapshot.payload == " ".join(issued) + suffix
+    assert snapshot.restore(snapshot.payload).text.encode() == source.encode()
+    assert snapshot.restore(issued[-1] + issued[0]).text == values[-1] + values[0]
+    for z in newer:
+        with pytest.raises(InvalidReply):
+            snapshot.restore(issued[0] + stem + chr(z))
+        with pytest.raises(InvalidReply):
+            snapshot.restore(f"[RF:{snapshot.namespace}:{chr(z + 1)}]")
