@@ -56,8 +56,8 @@ RedactFlow
 
 1. Paste plain text or select a `.txt` file. **Sanitize** sends its text to the configured backend for English detection with Microsoft Presidio.
 2. Compare the original and proposed redactions. Mark missed details manually and check the entire result. Repeated placeholders link mentions, and context can still identify people.
-3. Choose **Prepare export**. Inspect the outgoing preview, then use Copy or Download (`sanitized.txt`). The editable review uses internal labels that cannot restore a reply. You decide whether to send anything to an external service.
-4. Select the matching export by revision and the identifier shown in its placeholders. Paste or load the reply and choose **Detokenize**. Run **Detokenize** again with the intended reply and verify the preview before exporting. This requires intact placeholders and the matching live map. Keep your original.
+3. Confirm the masks and any reverted text you want to keep visible. Choose **Prepare export**. Review and approve the full outgoing text even if nothing was detected, then use Copy or Download (`sanitized.txt`). The editable review uses internal labels that cannot restore a reply. You decide whether to send anything to an external service.
+4. Select the matching export by revision and the identifier shown in its placeholders. Paste or load the reply and choose **Detokenize**. Run **Detokenize** again with the intended reply and verify the sensitive preview before copying or downloading (`restored.txt`). This requires intact placeholders and the matching live map. Keep your original.
 
 ### Architecture and Data Flow
 

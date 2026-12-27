@@ -45,11 +45,12 @@ test('detokenize, download the restored document and start over', async ({ page 
   await page.getByRole('button', { name: 'Detokenize', exact: true }).click();
   await expect(page.getByText(original, { exact: true })).toBeVisible();
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Download Detokenized File' }).click();
+  await page.getByRole('button', { name: 'Download sensitive file' }).click();
   const file = await download;
+  expect(file.suggestedFilename()).toBe('restored.txt');
   expect(await readFile(await file.path(), 'utf8')).toBe(original);
 
-  await expect(page.getByText('Process Complete!')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Sensitive download requested' })).toBeVisible();
   await expect(page.getByText(original, { exact: true })).not.toBeVisible();
   await expect(page.getByRole('button', { name: 'Download Final File' })).not.toBeVisible();
   const startOver = page.getByRole('button', { name: 'Start Over' });
@@ -77,7 +78,7 @@ test('detokenize, download the restored document and start over', async ({ page 
 
 test('only the selected export restores and mismatches never yield partial output', async ({ page }) => {
   const first = await prepare(page);
-  const preview = page.getByLabel('Outgoing text');
+  const preview = page.getByLabel('Outgoing text', { exact: true });
   await page.evaluate(() => {
     navigator.clipboard.writeText = async text => { document.body.dataset.copied = text; };
   });
@@ -97,7 +98,7 @@ test('only the selected export restores and mismatches never yield partial outpu
   await click('Switch to Paste Text');
   const reply = page.locator('textarea');
   const restore = page.getByRole('button', { name: 'Detokenize', exact: true });
-  const copy = page.getByRole('button', { name: 'Copy Detokenized Text' });
+  const copy = page.getByRole('button', { name: 'Copy sensitive text' });
   await reply.fill(second);
   await expect(restore).toBeDisabled();
   await select(page, 2);
@@ -137,7 +138,7 @@ test('different documents with the same review counters cannot exchange replies'
   await page.locator('textarea').fill(second);
   await page.getByRole('button', { name: 'Detokenize', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('selected export');
-  await expect(page.getByRole('button', { name: 'Copy Detokenized Text' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Copy sensitive text' })).toBeDisabled();
   const [one, two] = first.match(/\[RF:[^\]]+\]/g)!;
   await page.locator('textarea').fill(two + one + two);
   await page.getByRole('button', { name: 'Detokenize', exact: true }).click();
@@ -163,7 +164,7 @@ test('lost prepare responses reconcile only known exports and gate copying', asy
     expect(published).toBe(i);
     if (i < 10) await expect(copy).toBeEnabled();
   }
-  await expect(page.getByLabel('Outgoing text')).toHaveCount(0);
+  await expect(page.getByLabel('Outgoing text', { exact: true })).toHaveCount(0);
   await expect(copy).toBeDisabled();
   await expect(page.getByRole('alert')).toContainText('previous preview is no longer available');
   await expect(save).toBeDisabled();
@@ -180,8 +181,10 @@ test('confirmed eviction clears selection and matching preview without falling b
   const request = await issued;
   const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
   await click('Prepare another export');
-  await expect(page.getByLabel('Outgoing text')).not.toHaveText(first);
-  const second = await page.getByLabel('Outgoing text').innerText();
+  await expect(page.getByLabel('Outgoing text', { exact: true })).not.toHaveText(first);
+  const second = await page.getByLabel('Outgoing text', { exact: true }).innerText();
+  await expect(page.getByRole('button', { name: 'Copy Sanitized Text' })).toBeDisabled();
+  await page.getByLabel(/I reviewed the full outgoing/).check();
   await click('Next Step');
   await click('Switch to Paste Text');
   const selector = page.getByRole('combobox');
@@ -216,7 +219,7 @@ test('confirmed eviction clears selection and matching preview without falling b
   await expect(selector).toHaveValue('');
   await expect(page.getByRole('option')).toHaveCount(1);
   await click('Previous Step');
-  await expect(page.getByLabel('Outgoing text')).toHaveCount(0);
+  await expect(page.getByLabel('Outgoing text', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Copy Sanitized Text' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Download Sanitized File' })).toBeDisabled();
 });
@@ -237,4 +240,35 @@ test('failed retention check withdraws preview and later success prunes stale ch
   await prepare(page);
   await next.click();
   await expect(page.getByRole('option')).toHaveCount(2);
+});
+
+test('a suppressed restored download reports only a request and preserves the reply', async ({ page }) => {
+  const reply = await prepare(page);
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  await click('Next Step');
+  await select(page);
+  await click('Switch to Paste Text');
+  await page.locator('textarea').fill(reply);
+  await click('Detokenize');
+  await page.evaluate(() => {
+    document.addEventListener('click', event => {
+      if (event.target instanceof HTMLAnchorElement && event.target.download) {
+        event.preventDefault();
+        document.body.dataset.suppressed = event.target.download;
+      }
+    });
+  });
+  await click('Download sensitive file');
+  await expect(page.locator('body')).toHaveAttribute('data-suppressed', 'restored.txt');
+  await expect(page.getByRole('heading', { name: 'Sensitive download requested' })).toBeVisible();
+  await expect(page.getByRole('status')).toContainText('Check your browser');
+  await expect(page.getByText(/Great Work|Process Complete|successfully saved/i)).toHaveCount(0);
+  if (process.env.REVIEW_SHOTS) {
+    for (const width of [1366, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.screenshot({ path: process.env.REVIEW_SHOTS + '/request-' + width + '.png', animations: 'disabled', fullPage: true });
+    }
+  }
+  await click('Previous Step');
+  await expect(page.locator('textarea')).toHaveValue(reply);
 });

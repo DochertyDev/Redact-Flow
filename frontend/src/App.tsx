@@ -63,7 +63,7 @@ function App() {
         <ol className="text-gray-600 space-y-2 list-none">
           <li><span className="font-bold">1.</span> Click `Sanitize` to tokenize detected PII and review results in both panels.</li>
           <li><span className="font-bold">2.</span> To manually tokenize missed items: highlight text in the left panel, enter an entity description, and press `Enter`.</li>
-          <li><span className="font-bold">3.</span> Prepare an export, copy or download it, then continue with the green arrow.</li>
+          <li><span className="font-bold">3.</span> Resolve each decision, prepare an export and approve the outgoing text before copying or downloading.</li>
         </ol>
       ),
     },
@@ -78,8 +78,8 @@ function App() {
       ),
     },
     4: {
-      header: "Great Work!",
-      description: <p className="text-gray-600">That wasn't so bad... was it?</p>,
+      header: "Restored text",
+      description: <p className="text-gray-600">Starting over clears the current session. Keep your original and check your copy or download first.</p>,
       centered: true,
     },
   };
@@ -105,7 +105,7 @@ function App() {
     <div className="min-h-screen text-gray-800 font-sans">
       <Header />
       <StepNavigator />
-      <main className="container mx-auto p-4 pt-24 pb-24">
+      <main className="container mx-auto p-4 pt-6 pb-12">
         {stepContent[currentStep] && (
           <>
             <div className="flex items-center justify-center gap-2 mb-6">

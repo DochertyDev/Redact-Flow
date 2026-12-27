@@ -47,14 +47,14 @@ export const TokenHighlight: React.FC<TokenHighlightProps> = ({
 
   return (
     <Tooltip content={tooltipContent}>
-      <span
+      <button type="button"
         onClick={() => onTokenClick && onTokenClick(segment.tokenInfo!)}
-        className={`relative rounded-md px-1 py-0.5 border transition-all duration-200 cursor-pointer
+        className={`relative max-w-full [overflow-wrap:anywhere] rounded-md px-1 py-0.5 border transition-all duration-200 cursor-pointer
           ${colorClass}
         `}
       >
         {segment.text}
-      </span>
+      </button>
     </Tooltip>
   );
 };

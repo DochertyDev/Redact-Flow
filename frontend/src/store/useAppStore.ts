@@ -2,7 +2,31 @@ import { apiService, SessionExpired } from '../services/api';
 import { create } from 'zustand';
 import { AppState, PreparedExport, Document, SanitizeResponse, PopupState } from '../types/index.ts';
 
+type Span = { start: number; end: number };
+
+// Carry forward only exposed parts of previously masked occurrences. A new
+// manual mask can cover part of a reverted match, or several matches at once.
+function exposedAfterEdit(previous: Span[], masks: Span[]) {
+  const exposed: Span[] = [];
+  let index = 0;
+  for (const { start, end } of previous.sort((a, b) => a.start - b.start)) {
+    let cursor = start;
+    while (index < masks.length && masks[index].end <= start) index++;
+    for (let i = index; i < masks.length && masks[i].start < end; i++) {
+      if (masks[i].start > cursor) exposed.push({ start: cursor, end: masks[i].start });
+      cursor = masks[i].end;
+    }
+    if (cursor < end) exposed.push({ start: cursor, end });
+  }
+  return exposed;
+}
+
 interface AppStore extends AppState {
+  exposed: Span[];
+  decisions: { mask: boolean; keep: boolean };
+  decide: (choice: 'mask' | 'keep', value: boolean) => void;
+  approved: PreparedExport | null;
+  approve: (snapshot: PreparedExport | null) => void;
   cleanupWarning: boolean;
   dismissCleanupWarning: () => void;
   retainExports: (namespaces: string[] | null) => void;
@@ -33,7 +57,11 @@ interface AppStore extends AppState {
 }
 
 const idle = { activeCopy: null, activeRequest: null, isLoading: false, revertingToken: null };
+const undecided = { mask: false, keep: false };
 const initialState = {
+  exposed: [],
+  decisions: undecided,
+  approved: null,
   ...idle,
   currentDocument: null,
   revision: 0,
@@ -64,6 +92,16 @@ export function canAdvance(state: AppState) {
 
 export const useAppStore = create<AppStore>((set, get) => ({
   ...initialState,
+  decide: (choice, value) => set(state => ({
+    decisions: { ...state.decisions, [choice]: value },
+    prepared: null, approved: null, successMessage: null,
+  })),
+  approve: snapshot => {
+    const state = get();
+    if ((!snapshot || snapshot === state.prepared) && !state.isLoading && !state.popupState && !state.activeCopy) {
+      set({ approved: snapshot, successMessage: null });
+    }
+  },
   // A failed deletion concerns the backend, independent of the active document.
   cleanupWarning: false,
   dismissCleanupWarning: () => set({ cleanupWarning: false }),
@@ -72,6 +110,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   // choices for explicit restore attempts but withdraw the unverified preview.
   retainExports: (namespaces) => set(state => ({
     exports: namespaces ? state.exports.filter(item => namespaces.includes(item.namespace)) : state.exports,
+    approved: state.approved && namespaces?.includes(state.approved.namespace) ? state.approved : null,
     prepared: state.prepared && namespaces?.includes(state.prepared.namespace) ? state.prepared : null,
   })),
   publishExport: (prepared) => set(state => {
@@ -80,7 +119,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       throw new Error('Unexpected export.');
     }
     const known = state.exports.filter(item => retained.includes(item.namespace));
-    return { prepared, exports: [...known, { namespace, revision }] };
+    return { prepared: Object.freeze(prepared), approved: null, exports: [...known, { namespace, revision }] };
   }),
   completeReview: (response) => set(state => {
     if (response.revision !== state.revision + 1) throw new Error('Unexpected revision.');
@@ -100,6 +139,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
     return {
       ...idle,
       issued,
+      exposed: exposedAfterEdit([...state.exposed, ...state.tokens], response.tokens),
+      decisions: undecided,
+      approved: null,
       revision: response.revision,
       prepared: null,
       sanitizedText: response.sanitized_text,
@@ -119,7 +161,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   // view owns feedback, independent of cleanup notices from older sessions.
   copyText: async (text, onSuccess) => {
     const activeCopy = Symbol();
-    set({ activeCopy });
+    set({ activeCopy, error: null, successMessage: null });
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -153,7 +195,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   goToNextStep: () => {
     const { currentStep } = get();
     if (canAdvance(get())) {
-      set({ activeCopy: null, currentStep: currentStep + 1, popupState: null, selectionRange: null });
+      set({ activeCopy: null, error: null, successMessage: null, currentStep: currentStep + 1, popupState: null, selectionRange: null });
     }
   },
   goToPreviousStep: () => {
@@ -162,7 +204,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (currentStep === 2) {
       set(initialState);
     } else if (currentStep > 2) {
-      set({ activeCopy: null, detokenizedText: '', currentStep: currentStep - 1, error: null, popupState: null, selectionRange: null });
+      set({ activeCopy: null, successMessage: null, detokenizedText: '', currentStep: currentStep - 1, error: null, popupState: null, selectionRange: null });
     }
   },
 }));
