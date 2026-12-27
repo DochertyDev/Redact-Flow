@@ -5,6 +5,8 @@ import { apiService, recoveryMessage, SessionExpired } from '../../services/api'
 import { downloadTextFile } from '../../utils/fileReader';
 import { Button } from '../common/Button';
 
+const instruction = 'Preserve every [RF:…] placeholder exactly as written, including brackets, case, punctuation and all repeated occurrences. Do not invent, renumber or expand placeholders.'
+
 export function OutgoingReview({ prepare }: { prepare: () => void }) {
   const {
     tokens, currentDocument, exposed, decisions, decide, prepared, approved, approve,
@@ -114,6 +116,13 @@ export function OutgoingReview({ prepare }: { prepare: () => void }) {
               <Download size={17} className="mr-2" />Download
             </Button>
           </div>
+          {prepared && <div className="border-t border-emerald-200 pt-3 space-y-2">
+            <p>{instruction}</p>
+            <Button small variant="secondary" disabled={busy}
+              onClick={() => void copyText(instruction, () => setSuccessMessage('AI instruction copied separately.'))}>
+              Copy AI instruction only
+            </Button>
+          </div>}
           {!!exports.length && <Button small variant="secondary" disabled={isLoading || !!popupState} onClick={goToNextStep}>
             Restore a reply <ArrowRight size={16} className="ml-2" />
           </Button>}

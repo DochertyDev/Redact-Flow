@@ -1,6 +1,6 @@
 import axios, { AxiosInstance, AxiosError } from 'axios';
 import { PreparedExport, DetokenizeRequest, TokenUpdate, TokenUpdateRequest, PresidioConfig, BackendSanitizeResponse } from '../types';
-import { DetokenizeResponse, ErrorResponse, SanitizeResponse, TokenInfo } from '../types';
+import { ReplyReport, DetokenizeResponse, ErrorResponse, SanitizeResponse, TokenInfo } from '../types';
 
 // All ranges are half-open on the unmodified original document. Python and
 // the wire count Unicode code points. DOM ranges and JS slices count UTF-16 units.
@@ -121,6 +121,21 @@ export class SessionExpired extends Error {}
 export class ExportUnavailable extends Error {}
 class RequestFailure extends Error {}
 
+function validReport(value: unknown): value is ReplyReport {
+  if (!value || typeof value !== 'object') return false;
+  const data = value as Record<string, unknown>;
+  return ['altered', 'unknown', 'repairable', 'first_line', 'unused', 'missing_repeats']
+    .every(key => typeof data[key] === 'number' && Number.isSafeInteger(data[key]) && data[key] >= 0);
+}
+
+export class ReplyMismatch extends Error {
+  report: ReplyReport;
+  constructor(report: ReplyReport) {
+    super();
+    this.report = report;
+  }
+}
+
 export function recoveryMessage(error: unknown) {
   if (error instanceof SessionExpired) {
     return 'The session expired or is unavailable. Sanitize the original again and review all redactions. The old reply cannot be restored with a new map.';
@@ -163,6 +178,9 @@ class ApiService {
           throw new ExportUnavailable();
         }
         if (code === 'INVALID_REPLY') {
+          if (response.status === 409 && validReport(response.data.details)) {
+            throw new ReplyMismatch(response.data.details);
+          }
           throw new RequestFailure('Check the selected export and use a reply containing intact placeholders from that export only.');
         }
         if (code === 'INVALID_REQUEST' || response.status === 422) {
@@ -228,7 +246,8 @@ class ApiService {
   public async detokenize(tokenMapId: string, namespace: string, llm_output: string): Promise<DetokenizeResponse> {
     const requestBody: DetokenizeRequest = { token_map_id: tokenMapId, namespace, text: llm_output };
     const response = await this.api.post<DetokenizeResponse>('/detokenize', requestBody);
-    if (!Number.isSafeInteger(response.data.replacements) || response.data.replacements < 0 ||
+    if (!validReport(response.data.report) || response.data.report.altered || response.data.report.unknown ||
+        !Number.isSafeInteger(response.data.replacements) || response.data.replacements < 0 ||
         typeof response.data.detokenized_text !== 'string' || !response.data.detokenized_text) {
       throw new Error('Incomplete restoration response.');
     }

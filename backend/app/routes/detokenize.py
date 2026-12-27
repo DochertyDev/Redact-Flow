@@ -1,3 +1,4 @@
+from dataclasses import asdict
 import time
 
 from fastapi import APIRouter, Request
@@ -11,8 +12,8 @@ from app.services.tokenmap_service import EditConflict, ExportUnavailable, MAX_E
 router = APIRouter()
 
 
-def error(status, code, message):
-    return JSONResponse(status_code=status, content=ErrorResponse(code=code, message=message).model_dump())
+def error(status, code, message, details=None):
+    return JSONResponse(status_code=status, content=ErrorResponse(code=code, message=message, details=details).model_dump())
 
 
 def retained_namespaces(request: Request, body: TokenMapRequest):
@@ -54,13 +55,14 @@ async def restore(request: Request, body: DetokenizeRequest):
     service = request.app.state.token_map_service
     try:
         result = service.restore_export(body.token_map_id, body.namespace, body.text)
-        return DetokenizeResponse(detokenized_text=result.text, replacements=result.replacements,
+        return DetokenizeResponse(report=result.report, detokenized_text=result.text, replacements=result.replacements,
                                   processing_time_ms=(time.monotonic() - start) * 1000)
     except ExportUnavailable:
         if service.get_token_map_entry(body.token_map_id) is None:
             return error(404, "TOKEN_MAP_NOT_FOUND", "Session unavailable.")
         return error(404, "EXPORT_UNAVAILABLE", "Export unavailable.")
-    except InvalidReply:
-        return error(409, "INVALID_REPLY", "Reply does not match this export.")
+    except InvalidReply as exc:
+        return error(409, "INVALID_REPLY", "Reply does not match this export.",
+                     asdict(exc.report) if exc.report else None)
     except Exception:
         return error(500, "DETOKENIZATION_ERROR", "Failed to detokenize text.")

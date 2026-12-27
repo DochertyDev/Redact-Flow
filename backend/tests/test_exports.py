@@ -93,3 +93,51 @@ def test_size_limits_never_issue_unreturnable_text_or_expand_without_bound(servi
     export = service.issue_export(key, 1)
     with pytest.raises(InvalidReply):
         service.restore_export(key, export.namespace, export.payload * 2)
+
+
+def test_reconcile_repetitions_literals_and_omissions():
+    source = "🙂A A [ID_1] ［RF:example:1］"
+    snapshot = prepare_export(1, source, [
+        {"start": i, "end": i + 1, "original_value": "A"} for i in (1, 3)
+    ])
+    token = f"[RF:{snapshot.namespace}:1]"
+    exact = snapshot.restore(snapshot.payload)
+    assert exact.text == source and exact.replacements == 4
+    assert exact.report.unused == exact.report.missing_repeats == 0
+    partial = snapshot.restore(token)
+    assert partial.text == "A"
+    assert partial.report.unused == 2 and partial.report.missing_repeats == 1
+    assert snapshot.restore(token * 3).text == "AAA"
+    assert snapshot.restore("🙂").report.unused == 3
+
+
+def test_only_prefix_case_with_intact_identity_can_offer_an_edit(service):
+    key = document(service, "private")
+    first, second = (service.issue_export(key, 1) for _ in range(2))
+    token = first.payload
+    case = token.replace("RF", "rf")
+    with pytest.raises(InvalidReply) as rejected:
+        first.restore("🙂\n" + case * 2)
+    report = rejected.value.report
+    assert report.first_line == 2 and report.repairable == report.altered == 2
+    assert report.unused == 1
+    for unsafe in (second.payload.lower(), token[1:-1], token[:-1], token.replace(first.namespace, "B" * 32),
+                   token.replace(":1]", ":01]"), token.replace(":1]", ":99]"),
+                   token.replace("RF:", "R F : "), token.replace(":", "："), "[ID_1]"):
+        with pytest.raises(InvalidReply) as rejected:
+            first.restore(token + unsafe)
+        report = rejected.value.report
+        assert not report.repairable and report.altered + report.unknown >= 1
+        assert "private" not in repr(report)
+
+
+def test_literal_prefix_collision_cannot_be_repaired(monkeypatch):
+    namespace = "a" * 32
+    monkeypatch.setattr("app.services.exports.token_hex", lambda _: namespace)
+    literal = f"[rf:{namespace}:1]"
+    source = "X " + literal
+    snapshot = prepare_export(1, source, [{"start": 0, "end": 1, "original_value": "X"}])
+    assert snapshot.restore(snapshot.payload).text == source
+    with pytest.raises(InvalidReply) as rejected:
+        snapshot.restore(literal)
+    assert rejected.value.report.repairable == 0
