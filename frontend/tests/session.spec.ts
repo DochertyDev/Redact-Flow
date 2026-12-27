@@ -161,14 +161,16 @@ for (const view of ['Sanitized', 'Detokenized']) {
       await deferCopy(page);
       await button(page, view === "Detokenized" ? "Copy sensitive text" : "Copy Sanitized Text").click();
       await expect(button(page, view === "Detokenized" ? "Download sensitive file" : "Download Sanitized File")).toBeDisabled();
-      if (view === 'Sanitized') await expect(page.getByText('Copying…')).toBeVisible();
+      await expect(page.getByText('Copying…')).toBeVisible();
+      if (view === 'Detokenized') await expect(button(page, 'Finish')).toBeDisabled();
       release();
-      await expect(page.getByRole('status')).toContainText('could not confirm');
+      await expect(page.getByRole('status').filter({ hasText: 'could not confirm' })).toBeVisible();
       await page.evaluate(result => window.dispatchEvent(new Event('copy-' + result)), outcome);
       if (outcome === 'failure') {
         await expect(page.getByRole('alert')).toContainText('Failed to copy');
       } else if (view === 'Detokenized') {
-        await expect(button(page, 'Start Over')).toBeVisible();
+        await expect(page.getByText('Sensitive restored text copied to clipboard.')).toBeVisible();
+        await expect(button(page, 'Finish')).toBeEnabled();
       } else {
         await expect(page.getByText('Sanitized text copied to clipboard!')).toBeVisible();
       }
