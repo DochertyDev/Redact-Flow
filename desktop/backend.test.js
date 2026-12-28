@@ -2,53 +2,68 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 const test = require('node:test');
-const { launchBackend } = require('./backend');
+const { launchBackend, CAP, validInput } = require('./backend');
 
-const token = 'a'.repeat(64);
-const line = `RF1 18073 ${token}\n`;
-
-function mockChild() {
-  return Object.assign(new EventEmitter(), {
-    pid: 42, exitCode: null, signalCode: null, stdout: new PassThrough(),
+function fixture() {
+  const child = Object.assign(new EventEmitter(), {
+    pid: 42, exitCode: null, signalCode: null, stdout: new PassThrough(), stdin: new PassThrough(),
     kills: 0, kill() { this.kills++; }
   });
+  let losses = 0;
+  const worker = launchBackend(child, () => losses++);
+  const request = () => {
+    const size = child.stdin.read(4).readUInt32BE();
+    const [protocol, epoch, seq, op] = JSON.parse(child.stdin.read(size));
+    return [protocol, epoch, seq, op, 200, {status:'healthy'}];
+  };
+  return {child, worker, request, losses:() => losses};
+}
+function pack(frame) {
+  const body = Buffer.from(JSON.stringify(frame));
+  const prefix = Buffer.alloc(4);
+  prefix.writeUInt32BE(body.length);
+  return Buffer.concat([prefix,body]);
 }
 
-test('only complete per-child records are usable and exit revokes the session', async () => {
-  const a = mockChild();
-  const b = mockChild();
-  const first = launchBackend(a);
-  const second = launchBackend(b);
-  a.stdout.write(line.slice(0, -1));
-  assert.equal(first.current(), null);
-  b.stdout.write(`RF1 18074 ${'b'.repeat(64)}\n`);
-  await second.ready;
-  a.stdout.write('\r\n');
-  await first.ready;
-  assert.deepEqual(first.current(), { port: 18073, token });
-  a.exitCode = 1;
-  a.emit('exit');
-  assert.equal(first.current(), null);
-  assert.equal(second.current().port, 18074);
-  second.stop();
-  second.stop();
-  assert.equal(second.current(), null);
-  assert.equal(b.kills, 1);
+test('fragmentation, one outstanding call and no replay after child exit', async () => {
+  const {worker,child,request,losses} = fixture();
+  for (const b of pack(request())) child.stdout.write(Buffer.from([b]));
+  assert.equal(await worker.ready, true);
+  const pending = worker.call('scan', {text:'synthetic'});
+  assert.equal(request()[2], 2);
+  assert.equal(await worker.call('health',{}),null);
+  child.emit('exit', 1);
+  assert.equal(await pending, null);
+  assert.equal(await worker.call('health',{}), null);
+  assert.equal(losses(),1);
 });
 
-test('invalid records, launch failure, incomplete output and timeout fail closed', async () => {
-  for (const output of [
-    'Uvicorn running on http://127.0.0.1:8000\n', 'x'.repeat(81),
-    ...['0', '-1', '123x', '65536', '08000'].map(port => `RF1 ${port} ${token}\n`),
-    'RF1 8000 invalid\n', line + line, line.slice(0, -1), 'error', 'exit', ''
-  ]) {
-    const child = mockChild();
-    const backend = launchBackend(child, 20);
-    if (output === 'error') child.emit('error', new Error('spawn failed'));
-    else if (output === 'exit') child.emit('exit');
-    else if (output) child.stdout.end(output);
-    await assert.rejects(backend.ready, /Backend unavailable/);
-    assert.equal(backend.current(), null);
-    assert.equal(child.kills, 1);
+test('bad responses revoke the session and never release data', async () => {
+  for (const fault of ['generation','id','op','shape','oversize','empty','partial','utf8','extra','failure']) {
+    const {worker,child,request,losses} = fixture();
+    const frame = request();
+    if (fault === 'generation') frame[1] += '0';
+    if (fault === 'id') frame[2]++;
+    if (fault === 'op') frame[3] = 'restore';
+    if (fault === 'shape') frame[5] = null;
+    if (fault === 'failure') frame[4] = 500;
+    let bytes = pack(frame);
+    if (fault === 'oversize') bytes.writeUInt32BE(CAP+1);
+    if (fault === 'empty') bytes.writeUInt32BE(0);
+    if (fault === 'partial') bytes = bytes.subarray(0,8);
+    if (fault === 'utf8') bytes[8] = 255;
+    if (fault === 'extra') bytes = Buffer.concat([bytes,bytes]);
+    child.stdout.end(bytes);
+    assert.equal(await worker.ready,false,fault);
+    assert.equal(losses(),1);
+    assert.equal(child.kills,1);
   }
+});
+
+test('validate shape and scalar counts before encoding', () => {
+  assert.equal(validInput('scan',{text:'😀'.repeat(1000000)}),true);
+  assert.equal(validInput('scan',{text:'😀'.repeat(1000000)+'x'}),false);
+  for (const text of ['', '\ud800', 123]) assert.equal(validInput('scan',{text}),false);
+  assert.equal(validInput('scan',{text:'x',url:'unexpected'}),false);
+  assert.equal(validInput('other',{}),false);
 });

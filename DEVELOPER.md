@@ -26,7 +26,9 @@ RedactFlow follows a client-server architecture, with a clear separation of conc
 * **Frontend (React/TypeScript):** A single-page application (SPA) built with React and TypeScript, using Vite for tooling, Tailwind CSS for styling, and Zustand for state management. It provides the user interface for interacting with the RedactFlow workflow.
 * **Backend (Python/FastAPI):** A RESTful API built with FastAPI, running on Python 3.11. It handles the core logic for PII detection (using Microsoft Presidio), anonymization, token mapping, and detokenization. It also manages temporary, in-memory token maps.
 
-Communication between the frontend and backend occurs via HTTP requests. During web development, this is handled by Vite's proxy. In the packaged Electron application, the main process starts the backend on an available port and informs the frontend of the correct address via IPC, ensuring seamless communication.
+Browser development uses HTTP. Desktop loads the built file renderer. The isolated preload exposes fixed operations to that document. Electron main checks the sender and navigation generation, then sends one request at a time to the Python child through inherited streams. The worker enters the same FastAPI lifespan and validates inputs before calling the existing route handlers directly. HTTP middleware does not run on this path.
+
+Each RF2 frame has a four-byte unsigned big-endian size and at most 20 MiB of UTF-8 JSON. The array contains protocol, random worker generation, increasing request number, operation and input. Replies echo the first four fields followed by status and result. A health exchange precedes document input. The request timeout is 90 seconds, with five seconds for retained exports. Invalid framing, oversized responses, cancellation or worker loss invalidate the session without replay. Dense reviews can exceed the frame limit even within the document character limit. The frame budget does not cap detector memory.
 
 ## 2. Directory Structure
 

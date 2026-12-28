@@ -80,7 +80,7 @@ def test_unhandled_error_stays_inside_app(client, caplog, monkeypatch):
 
 @pytest.mark.parametrize("kind", ["legacy", "unrelated", "symlink", "absent", "hardlink", "source"])
 def test_packaged_startup(tmp_path, monkeypatch, kind):
-    import uvicorn
+    import desktop_worker
 
     monkeypatch.setattr(sys, "executable", str(tmp_path / "redactflow-backend.exe"))
     monkeypatch.setattr(sys, "frozen", kind != "source", raising=False)
@@ -101,11 +101,11 @@ def test_packaged_startup(tmp_path, monkeypatch, kind):
     elif kind == "hardlink":
         legacy.hardlink_to(neighbor)
     calls = []
-    def record(server, sockets):
-        assert server.config.access_log is False
-        calls.append(sockets[0].getsockname())
+    async def record():
+        calls.append(True)
 
-    monkeypatch.setattr(uvicorn.Server, "run", record)
+    monkeypatch.setattr(logging.root.manager, "disable", logging.root.manager.disable)
+    monkeypatch.setattr(desktop_worker, "serve", record)
     script = tmp_path / "startup.py"
     script.write_bytes((Path(__file__).parents[1] / "startup.py").read_bytes())
     runpy.run_path(str(script), run_name="__main__")
@@ -118,7 +118,7 @@ def test_packaged_startup(tmp_path, monkeypatch, kind):
         assert legacy.read_text() == content
     else:
         assert not legacy.exists()
-    assert calls[0][0] == "127.0.0.1" and calls[0][1] > 0
+    assert calls == [True]
     assert not (tmp_path / "backend.port").exists()
 
 
