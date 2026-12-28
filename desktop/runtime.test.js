@@ -49,9 +49,12 @@ test('Linux package scans after reload with a read-only backend directory and st
       if (buffer.length < 4 || buffer.length < 4 + buffer.readUInt32BE()) return;
       const [version,epoch,seq,op,input] = JSON.parse(buffer.subarray(4));
       buffer = Buffer.alloc(0);
-      if (op !== 'health' && (op !== 'scan' || input.text !== 'synthetic@example.com')) process.exit(1);
-      const result = op === 'health' ? {status:'healthy'} : {
-        revision: 1, processing_time_ms: 1, additional_occurrences: null, token_map_id: '00000000-0000-4000-8000-000000000001',
+      const id = '00000000-0000-4000-8000-000000000001';
+      if (op !== 'health' && !(op === 'scan' && input.text === 'synthetic@example.com') &&
+          !(op === 'status' && input.token_map_id === id)) process.exit(1);
+      const result = op === 'health' ? {status:'healthy'} :
+        op === 'status' ? {revision:1, expires_in_ms:60000, retained:[]} : {
+        revision: 1, processing_time_ms: 1, additional_occurrences: null, token_map_id: id,
         sanitized_text: '[EMAIL_ADDRESS_1]', tokens: [{
           token: '[EMAIL_ADDRESS_1]', original_value: 'synthetic@example.com',
           start: 0, end: 21, entity_type: 'EMAIL_ADDRESS', score: 1
@@ -105,6 +108,7 @@ test('Linux package scans after reload with a read-only backend directory and st
     await page.locator('button:enabled').filter({ hasText: 'Proceed to Sanitization' }).dispatchEvent('click');
     await page.getByRole('button', { name: 'Sanitize', exact: true }).dispatchEvent('click');
     await page.getByText('[EMAIL_ADDRESS_1]').first().waitFor({ timeout: 8000 });
+    assert.match(await page.getByRole('timer').innerText(), /Revision 1 · Expires in/);
     assert.equal(fs.readFileSync(path.join(installed, 'backend.port'), 'utf8'), '8000');
   } finally {
     await app.close();

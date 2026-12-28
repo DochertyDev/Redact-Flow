@@ -169,7 +169,7 @@ export function recoveryMessage(error: unknown) {
 }
 
 function validNamespaces(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every(id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id));
+  return Array.isArray(value) && value.length <= 10 && new Set(value).size === value.length && value.every(id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id));
 }
 
 const commands = {
@@ -277,14 +277,6 @@ class ApiService {
       throw new Error('Invalid session status.');
     }
     return data as { revision: number; expires_in_ms: number; retained: string[] };
-  }
-
-  public async retainedExports(tokenMapId: string): Promise<string[]> {
-    const { data } = await this.api.post('/exports/retained', { token_map_id: tokenMapId }, { timeout: 5000 });
-    if (!validNamespaces(data)) {
-      throw new Error('Invalid retention response.');
-    }
-    return data;
   }
 
   public async prepare(tokenMapId: string, revision: number, text: string, tokens: TokenInfo[]) {
