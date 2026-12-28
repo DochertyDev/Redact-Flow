@@ -13,9 +13,8 @@ test('pack, dist and dist:win require the backend and stage fresh renderer files
   const renderer = path.join(desktop, 'renderer/index.html');
   const marker = path.join(desktop, 'packaged');
   fs.mkdirSync(path.dirname(renderer), { recursive: true });
-  fs.mkdirSync(path.dirname(backend), { recursive: true });
-  for (const file of ['package.json', 'build.js']) {
-    fs.copyFileSync(path.join(__dirname, file), path.join(desktop, file));
+  for (const file of require('./freshness').inputs) {
+    fs.cpSync(path.resolve(__dirname, '..', file), path.join(root, file), { recursive: true });
   }
 
   // Exercise the actual npm scripts with a tiny frontend and a recording builder.
@@ -30,6 +29,7 @@ test('pack, dist and dist:win require the backend and stage fresh renderer files
   fs.mkdirSync(bin, { recursive: true });
   fs.writeFileSync(path.join(desktop, 'record.js'), `
     const fs = require('node:fs');
+    require(require('./package.json').build.beforePack)({ electronPlatformName: 'win32' });
     fs.writeFileSync('packaged', (process.argv[2] || '') + ' ' + fs.readFileSync('renderer/index.html'));
   `);
   fs.writeFileSync(path.join(bin, 'electron-builder.cmd'), '@node record.js %*\r\n');
@@ -38,7 +38,36 @@ test('pack, dist and dist:win require the backend and stage fresh renderer files
   const run = (script, env = process.env) => spawnSync('npm', ['run', script], {
     cwd: desktop, encoding: 'utf8', shell: process.platform === 'win32', env
   });
-  fs.writeFileSync(backend, 'inert fixture');
+  // Substitute only Python commands. No fixture executable is ever run.
+  const mock = path.join(root, 'python.cjs');
+  fs.writeFileSync(mock, `
+    const fs = require('node:fs');
+    require('node:child_process').execFileSync = (cmd, args) => {
+      if (cmd !== 'python') throw Error();
+      if (args[1] === 'PyInstaller') {
+        fs.mkdirSync('backend/dist/redactflow-backend/_internal', { recursive: true });
+        fs.writeFileSync('backend/dist/redactflow-backend/redactflow-backend.exe', 'inert fixture');
+        fs.writeFileSync('backend/dist/redactflow-backend/_internal/.snapshot', 'asset');
+      } else if (args[0] !== 'check_frozen.py' || process.env.FAIL_PROBE) throw Error();
+    };
+  `);
+  const freeze = env => spawnSync(process.execPath, ['-r', mock, 'desktop/freshness.js', 'freeze'],
+    { cwd: root, env: { ...process.env, ...env } });
+  assert.notEqual(freeze({ FAIL_PROBE: '1' }).status, 0);
+  assert.match(run('pack').stderr, /Unverified Windows worker/);
+  assert.notEqual(freeze().status, 0); // Refuse to probe existing output.
+  fs.rmSync(path.dirname(backend), { recursive: true });
+  assert.equal(freeze().status, 0);
+  for (const file of [backend, path.join(path.dirname(backend), '_internal/.snapshot'),
+    path.join(root, 'backend/desktop_worker.py'), path.join(root, 'frontend/index.html')]) {
+    const original = fs.readFileSync(file);
+    fs.writeFileSync(file, 'stale');
+    const rejected = spawnSync(process.execPath, ['build.js'], { cwd: desktop, encoding: 'utf8' });
+    assert.notEqual(rejected.status, 0);
+    assert.match(rejected.stderr, /Unverified Windows worker/);
+    assert.equal(fs.existsSync(marker), false);
+    fs.writeFileSync(file, original);
+  }
   fs.writeFileSync(renderer, 'previous');
   fs.writeFileSync(path.join(dist, 'index.html'), 'obsolete');
   fs.writeFileSync(frontendBuild, '// successful no-op');
@@ -86,6 +115,30 @@ test('pack, dist and dist:win require the backend and stage fresh renderer files
     const built = run(script);
     assert.equal(built.status, 0, built.stdout + built.stderr);
     assert.equal(fs.readFileSync(marker, 'utf8'), flag + ' fresh');
+    const context = { electronPlatformName: 'win32', appOutDir: path.join(desktop, 'dist') };
+    const config = require(path.join(desktop, 'package.json')).build;
+    const beforePack = require(path.join(desktop, config.beforePack));
+    const afterPack = require(path.join(desktop, config.afterPack));
+    const copy = path.join(context.appOutDir, 'resources/backend');
+    fs.cpSync(path.dirname(backend), copy, { recursive: true });
+    // Model ASAR reads using a separate copy, keeping npm test dependency-free.
+    const asar = path.join(desktop, 'node_modules/@electron/asar');
+    fs.mkdirSync(asar, { recursive: true });
+    fs.writeFileSync(path.join(asar, 'index.js'), `
+      exports.extractFile = (archive, file) =>
+        require('node:fs').readFileSync(require('node:path').join(archive, file));
+    `);
+    const archive = path.join(context.appOutDir, 'resources/app.asar');
+    for (const file of [...beforePack.shell, 'renderer']) {
+      fs.cpSync(path.join(desktop, file), path.join(archive, file), { recursive: true });
+    }
+    afterPack(context);
+    fs.writeFileSync(path.join(archive, 'renderer/index.html'), 'old');
+    assert.throws(() => afterPack(context), /Packaged desktop files/);
+    fs.writeFileSync(path.join(copy, 'redactflow-backend.exe'), 'old');
+    assert.throws(() => afterPack(context), /Stale or incomplete/);
+    fs.writeFileSync(renderer, 'old');
+    assert.throws(() => beforePack(context), /Stale or incomplete/);
     fs.unlinkSync(marker);
     fs.unlinkSync(backend);
     fs.unlinkSync(path.join(dist, 'index.html'));

@@ -2,10 +2,8 @@
 $ErrorActionPreference = "Stop"
 Push-Location $PSScriptRoot
 try {
-    python -m PyInstaller --clean --noconfirm backend.spec
-    if ($LASTEXITCODE -ne 0) { throw "Backend freeze failed." }
-    python check_frozen.py
-    if ($LASTEXITCODE -ne 0) { throw "Frozen backend check failed." }
+    node ../desktop/freshness.js freeze
+    if ($LASTEXITCODE -ne 0) { throw "Backend freeze or verification failed." }
 } finally {
     Pop-Location
 }

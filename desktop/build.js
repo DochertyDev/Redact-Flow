@@ -12,6 +12,15 @@ if (!fs.statSync(backendExePath, { throwIfNoEntry: false })?.isFile()) {
   process.exit(1);
 }
 
+const { begin, stage } = require('./freshness');
+let worker;
+try {
+  worker = begin();
+} catch {
+  console.error('Unverified Windows worker. Rebuild from a clean checkout.');
+  process.exit(1);
+}
+
 // Step 1: Build the frontend
 console.log('\n=== Step 1: Building Frontend ===');
 
@@ -50,4 +59,5 @@ try {
 } finally {
   fs.rmSync(staging, { recursive: true, force: true });
 }
+stage(worker);
 console.log('✓ Frontend copied to renderer directory');

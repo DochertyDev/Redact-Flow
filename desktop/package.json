@@ -17,10 +17,13 @@
   "author": "RedactFlow",
   "license": "MIT",
   "devDependencies": {
+    "@electron/asar": "3.4.1",
     "electron": "45.8.2",
     "electron-builder": "^24.9.1"
   },
   "build": {
+    "beforePack": "./freshness.js",
+    "afterPack": "./after-pack.js",
     "appId": "com.redactflow.app",
     "productName": "RedactFlow",
     "directories": {

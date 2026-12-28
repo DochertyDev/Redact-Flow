@@ -23,7 +23,7 @@ test('Linux package scans after reload with a read-only backend directory and st
   });
   // No production Node dependencies. Prevent Builder from running a second install.
   fs.mkdirSync(path.join(desktop, 'node_modules'), { recursive: true });
-  for (const file of ['main.js', 'backend.js', 'preload.js', 'package.json']) {
+  for (const file of ['main.js', 'backend.js', 'preload.js', 'package.json', 'freshness.js', 'after-pack.js']) {
     fs.copyFileSync(path.join(__dirname, file), path.join(desktop, file));
   }
   const frontendDir = path.resolve(__dirname, '../frontend');

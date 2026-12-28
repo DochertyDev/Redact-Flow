@@ -243,7 +243,7 @@ Once both are running, the application will typically be accessible in your web 
 
 ### Building the Desktop Installer
 
-Use a disposable Windows checkout and Python 3.11.14 as in CI. From the
+Use a fresh disposable Windows checkout with Node.js 24.22.3 and Python 3.11.14 as in CI. From the
 repository root in PowerShell, create a fresh build environment. Installation
 requires network access. The freeze uses the installed packages only.
 
@@ -255,7 +255,10 @@ python -m pip check
 .\backend\build-backend.ps1
 ```
 
-Stop on any error. PyInstaller replaces `backend/dist/redactflow-backend`.
+Stop on any error. The freeze refuses an existing `backend/dist/redactflow-backend`.
+Use a new checkout for a retry. Keep the sibling `rf2.sha256` receipt with
+the output. Only a successful RF2 health and EOF probe with unchanged source
+inputs and frozen files produces that receipt.
 The script launches the result from a temporary directory and checks that
 startup completes after Presidio warms up. Keep the entire output directory,
 including `redactflow-backend.exe` and `_internal`, together. This check does
@@ -276,9 +279,14 @@ separately from `npm ci`. Run `npx --no-install install-electron` from
 From the repository root, run `npm ci --prefix frontend`
 and `npm ci --prefix desktop`, then change to `desktop`.
 
-- `npm run build` checks for the executable, builds the frontend and replaces
+- `npm run build` checks the worker receipt, builds the frontend and replaces
   the tracked `desktop/renderer` snapshot with `frontend/dist`. Use a disposable
-  checkout. The check cannot verify backend freshness or completeness.
+  checkout with one writer. Windows Builder hooks check the staged renderer,
+  copied worker tree and archived shell and renderer before installer creation.
+  Rebuild after changing worker, shell, frontend or dependency inputs. These
+  local SHA-256 comparisons detect stale files in a trusted build directory.
+  They do not authenticate the builder, installed dependencies or later edits.
+  Discard output after any failure. Never launch a partially built directory.
 - `npm run pack` (unpacked) and `npm run dist:win` (Windows installer) each run
   that build before Electron Builder. The builder copies the backend directory
   separately into `resources/backend`. The desktop build does not use `desktop/web`.
