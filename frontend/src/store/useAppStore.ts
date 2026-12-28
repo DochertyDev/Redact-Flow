@@ -1,4 +1,4 @@
-import { apiService, SessionExpired } from '../services/api';
+import { apiService, recoveryMessage, SessionExpired } from '../services/api';
 import { create } from 'zustand';
 import { AppState, PreparedExport, Document, SanitizeResponse, PopupState } from '../types/index.ts';
 
@@ -21,7 +21,16 @@ function exposedAfterEdit(previous: Span[], masks: Span[]) {
   return exposed;
 }
 
+type SessionClock = { wall: number; monotonic: number; revision: number };
+
+export function remaining(clock: SessionClock) {
+  return Math.min(clock.wall - Date.now(), clock.monotonic - performance.now());
+}
+
 interface AppStore extends AppState {
+  clock: SessionClock | null;
+  unavailable: boolean;
+  restoredFrom: string;
   exposed: Span[];
   decisions: { mask: boolean; keep: boolean };
   decide: (choice: 'mask' | 'keep', value: boolean) => void;
@@ -29,14 +38,14 @@ interface AppStore extends AppState {
   approve: (snapshot: PreparedExport | null) => void;
   cleanupWarning: boolean;
   dismissCleanupWarning: () => void;
-  retainExports: (namespaces: string[] | null) => void;
+  forgetExport: (namespace: string) => void;
   publishExport: (snapshot: PreparedExport) => void;
   issued: ReadonlyMap<string, string>;
   setCurrentDocument: (doc: Document | null) => void;
   completeReview: (response: SanitizeResponse) => void;
   failReview: (message: string) => void;
   setLlmOutput: (output: string) => void;
-  setDetokenizedText: (text: string) => void;
+  setDetokenizedText: (text: string, namespace?: string) => void;
   activeCopy: symbol | null;
   copyText: (text: string, onSuccess: () => void, onFailure?: () => void) => Promise<void>;
   activeRequest: symbol | null;
@@ -65,6 +74,7 @@ const initialState = {
   ...idle,
   currentDocument: null,
   revision: 0,
+  clock: null, unavailable: false, restoredFrom: '',
   exports: [],
   prepared: null,
   sanitizedText: '',
@@ -80,8 +90,8 @@ const initialState = {
   selectionRange: null, // Initial state for selection highlight
 };
 
-export function canAdvance(state: AppState) {
-  if (state.isLoading || state.revertingToken || state.popupState) return false;
+export function canAdvance(state: AppStore) {
+  if (state.unavailable || state.isLoading || state.revertingToken || state.popupState) return false;
   switch (state.currentStep) {
     case 1: return !!state.currentDocument;
     case 2: return !!state.exports.length && !!state.sanitizedText && !!state.tokenMapId;
@@ -106,12 +116,9 @@ export const useAppStore = create<AppStore>((set, get) => ({
   cleanupWarning: false,
   dismissCleanupWarning: () => set({ cleanupWarning: false }),
   setCurrentDocument: (doc) => set({ ...initialState, currentDocument: doc }),
-  // Never import unseen preparations. If the check also failed, keep known
-  // choices for explicit restore attempts but withdraw the unverified preview.
-  retainExports: (namespaces) => set(state => ({
-    exports: namespaces ? state.exports.filter(item => namespaces.includes(item.namespace)) : state.exports,
-    approved: state.approved && namespaces?.includes(state.approved.namespace) ? state.approved : null,
-    prepared: state.prepared && namespaces?.includes(state.prepared.namespace) ? state.prepared : null,
+  forgetExport: namespace => set(state => ({
+    exports: state.exports.filter(item => item.namespace !== namespace),
+    ...(state.prepared?.namespace === namespace && { prepared: null, approved: null }),
   })),
   publishExport: (prepared) => set(state => {
     const { namespace, revision, retained } = prepared;
@@ -138,6 +145,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }
     return {
       ...idle,
+      clock: null, isLoading: true,
       issued,
       exposed: exposedAfterEdit([...state.exposed, ...state.tokens], response.tokens),
       decisions: undecided,
@@ -155,8 +163,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
   failReview: (error) => set({
     ...initialState, currentDocument: get().currentDocument, currentStep: 2, error,
   }),
-  setLlmOutput: (output) => set({ ...idle, llmOutput: output, detokenizedText: '', error: null }),
-  setDetokenizedText: (text) => set({ detokenizedText: text }),
+  setLlmOutput: (output) => set({ ...idle, llmOutput: output, detokenizedText: '', restoredFrom: '', error: null }),
+  setDetokenizedText: (text, restoredFrom = '') => set({ detokenizedText: text, restoredFrom }),
   // Clipboard writes do not lock navigation. Only the latest copy in this
   // view owns feedback, independent of cleanup notices from older sessions.
   copyText: async (text, onSuccess, onFailure) => {
@@ -165,13 +173,13 @@ export const useAppStore = create<AppStore>((set, get) => ({
     try {
       await navigator.clipboard.writeText(text);
     } catch {
-      if (get().activeCopy === activeCopy) {
+      if (get().activeCopy === activeCopy && !expireIfDue()) {
         set({ activeCopy: null, error: onFailure ? null : 'Failed to copy text to clipboard.' });
         onFailure?.();
       }
       return;
     }
-    if (get().activeCopy === activeCopy) {
+    if (get().activeCopy === activeCopy && !expireIfDue()) {
       set({ activeCopy: null });
       onSuccess();
     }
@@ -179,7 +187,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
   // Replacement inputs and resets revoke ownership, including late finally blocks.
   beginRequest: (revertingToken = null) => {
     const activeRequest = Symbol();
-    const current = () => get().activeRequest === activeRequest;
+    pendingCheck = null;
+    const current = () => get().activeRequest === activeRequest && !expireIfDue();
     set({ activeCopy: null, activeRequest, isLoading: true, revertingToken, error: null, successMessage: null });
     return {
       current,
@@ -197,7 +206,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     const { currentStep, activeCopy } = get();
     if (currentStep === 3 && activeCopy) return;
     if (canAdvance(get())) {
-      set({ activeCopy: null, error: null, successMessage: null, detokenizedText: '', currentStep: currentStep + 1, popupState: null, selectionRange: null });
+      set({ activeCopy: null, error: null, successMessage: null, detokenizedText: '', restoredFrom: '', currentStep: currentStep + 1, popupState: null, selectionRange: null });
     }
   },
   goToPreviousStep: () => {
@@ -206,7 +215,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     if (currentStep === 2) {
       set(initialState);
     } else if (currentStep > 2) {
-      set({ activeCopy: null, successMessage: null, detokenizedText: '', currentStep: currentStep - 1, error: null, popupState: null, selectionRange: null });
+      set({ activeCopy: null, successMessage: null, detokenizedText: '', restoredFrom: '', currentStep: currentStep - 1, error: null, popupState: null, selectionRange: null });
     }
   },
 }));
@@ -223,5 +232,88 @@ export async function retireMap(id: string) {
 }
 
 useAppStore.subscribe((state, previous) => {
-  if (previous.tokenMapId !== state.tokenMapId) void retireMap(previous.tokenMapId);
+  if (previous.tokenMapId !== state.tokenMapId) {
+    pendingCheck = null;
+    void retireMap(previous.tokenMapId);
+  }
+  if (state.tokenMapId && state.revision !== previous.revision) void checkSession();
 });
+
+// Use both clocks so sleep and backwards wall-clock adjustments cannot grant
+// extra time. Also check on completion, since timers can be throttled.
+export function expireIfDue() {
+  const { clock, failReview } = useAppStore.getState();
+  if (!clock || remaining(clock) > 0) return false;
+  failReview(recoveryMessage(new SessionExpired()));
+  return true;
+}
+
+let pendingCheck: symbol | null = null;
+
+// Scan/edit, idle refresh, and disclosure share one authoritative snapshot.
+// A foreground request supersedes any background read, even on the same map.
+export async function checkSession(namespace?: string) {
+  const { tokenMapId, revision, activeRequest } = useAppStore.getState();
+  if (!tokenMapId || expireIfDue()) return false;
+  const check = Symbol();
+  pendingCheck = check;
+  const current = () => pendingCheck === check &&
+    useAppStore.getState().activeRequest === activeRequest && !expireIfDue();
+  const wall = Date.now(), monotonic = performance.now();
+  let timer: number | undefined;
+  try {
+    // The desktop adapter does not implement Axios timeouts.
+    const status = await Promise.race([
+      apiService.sessionStatus(tokenMapId),
+      new Promise<never>((_, reject) => { timer = window.setTimeout(reject, 5000); }),
+    ]);
+    if (!current()) return false;
+    // Anchor the TTL at dispatch so a delayed response never adds time.
+    const clock = {
+      revision: status.revision,
+      wall: wall + status.expires_in_ms,
+      monotonic: monotonic + status.expires_in_ms,
+    };
+    if (remaining(clock) <= 0) throw new SessionExpired();
+    const state = useAppStore.getState();
+    if (status.revision < (state.clock?.revision ?? revision) ||
+        Math.max(Date.now() - wall, performance.now() - monotonic) >= 5000) {
+      throw new Error('Stale session status.');
+    }
+    const retained = (id: string) => status.retained.includes(id);
+    const changed = status.revision !== revision;
+    const lostPreview = state.prepared && !retained(state.prepared.namespace);
+    const lostResult = state.restoredFrom && !retained(state.restoredFrom);
+    const missing = namespace && !retained(namespace);
+    useAppStore.setState({
+      clock, unavailable: false, isLoading: !!activeRequest,
+      exports: state.exports.filter(item => retained(item.namespace)),
+      ...((changed || lostPreview) && { prepared: null, approved: null }),
+      ...(lostResult && { detokenizedText: '', restoredFrom: '' }),
+      ...(changed && { popupState: null, selectionRange: null, successMessage: null }),
+      ...(state.unavailable && { error: null }),
+      ...((lostPreview || lostResult || missing) && {
+        successMessage: null, activeCopy: null,
+        error: 'This export is no longer available. Check the remaining exports before continuing.',
+      }),
+    });
+    return !missing;
+  } catch (error) {
+    if (!current()) return false;
+    if (error instanceof SessionExpired) useAppStore.getState().failReview(recoveryMessage(error));
+    else useAppStore.setState({
+      ...idle, unavailable: true, prepared: null, approved: null, detokenizedText: '', restoredFrom: '',
+      popupState: null, selectionRange: null, successMessage: null,
+      error: 'Could not verify the session. Check the connection and retry before continuing.',
+    });
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+    if (pendingCheck === check) pendingCheck = null;
+  }
+}
+
+export function refreshSession() {
+  const state = useAppStore.getState();
+  if (!pendingCheck && !state.isLoading && !state.unavailable) void checkSession();
+}
