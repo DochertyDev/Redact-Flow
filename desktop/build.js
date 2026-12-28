@@ -12,6 +12,15 @@ if (!fs.statSync(backendExePath, { throwIfNoEntry: false })?.isFile()) {
   process.exit(1);
 }
 
+const { begin, stage } = require('./freshness');
+let worker;
+try {
+  worker = begin();
+} catch {
+  console.error('Unverified Windows worker. Rebuild from a clean checkout.');
+  process.exit(1);
+}
+
 // Step 1: Build the frontend
 console.log('\n=== Step 1: Building Frontend ===');
 
@@ -23,6 +32,8 @@ try {
   console.log('Running: npm run build in frontend directory...');
   execSync('npm run build', {
     cwd: frontendPath,
+    // Override Vite's web-only fallback even when a local .env sets it.
+    env: { ...process.env, VITE_BACKEND_URL: '' },
     stdio: 'inherit'
   });
   console.log('✓ Frontend build complete');
@@ -33,7 +44,6 @@ try {
 
 // Step 2: Copy frontend build to desktop/renderer
 console.log('\n=== Step 2: Copying Frontend Build ===');
-const desktopRendererPath = path.join(__dirname, 'renderer');
 
 if (!fs.statSync(path.join(frontendDistPath, 'index.html'), { throwIfNoEntry: false })?.isFile()) {
   console.error('Frontend build did not produce dist/index.html');
@@ -45,8 +55,7 @@ if (!fs.statSync(path.join(frontendDistPath, 'index.html'), { throwIfNoEntry: fa
 const staging = fs.mkdtempSync(path.join(__dirname, 'renderer-stage-'));
 try {
   fs.cpSync(frontendDistPath, staging, { recursive: true });
-  fs.rmSync(desktopRendererPath, { recursive: true, force: true });
-  fs.renameSync(staging, desktopRendererPath);
+  stage(worker, staging);
 } finally {
   fs.rmSync(staging, { recursive: true, force: true });
 }

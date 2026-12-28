@@ -2,6 +2,8 @@
 $ErrorActionPreference = "Stop"
 Push-Location $PSScriptRoot
 try {
+    node ../desktop/freshness.js
+    if ($LASTEXITCODE -ne 0) { throw "Unverified backend." }
     @'
 const { spawn } = require('node:child_process');
 const { launchBackend } = require('../desktop/backend');
