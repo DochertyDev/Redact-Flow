@@ -1,0 +1,84 @@
+name: Windows x64 unpacked smoke
+
+on:
+  push:
+    branches: [test/windows-x64-6596f89]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: github.event.deleted == false && github.event.repository.private == false
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      PIP_NO_CACHE_DIR: '1'
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24.22.3'
+          architecture: x64
+          package-manager-cache: false
+
+      # setup-python has no Windows build for 3.11.14. Pin the archive
+      # and digest from Astral's uv 0.9.11 download metadata.
+      - name: Prepare isolated x64 toolchain
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          try {
+            $archive = Join-Path $env:RUNNER_TEMP 'cpython.tar.gz'
+            $url = 'https://github.com/astral-sh/python-build-standalone/releases/download/20251120/cpython-3.11.14%2B20251120-x86_64-pc-windows-msvc-install_only_stripped.tar.gz'
+            Invoke-WebRequest -Uri $url -OutFile $archive -ProgressAction SilentlyContinue
+            if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '8460ac70e97e4507aacda8aea56b1a7ec106aa1cb7ea3ac7dc5d198dec51e2f6') { throw }
+            tar.exe -xzf $archive -C $env:RUNNER_TEMP *> $null
+            & "$env:RUNNER_TEMP\python\python.exe" -m venv backend\venv *> $null
+            .\backend\venv\Scripts\python.exe -c "import sys,struct; sys.exit(sys.version_info[:3] != (3,11,14) or struct.calcsize('P') != 8)" *> $null
+            node -e "if(process.version !== 'v24.22.3' || process.arch !== 'x64') process.exit(1)" *> $null
+            Add-Content $env:GITHUB_PATH "$env:GITHUB_WORKSPACE\backend\venv\Scripts"
+          } catch { throw 'Toolchain setup failed.' }
+
+      - name: Install build inputs
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          try {
+            python -m pip install -r backend\requirements.txt -r backend\requirements-build.txt *> $null
+            python -m pip check *> $null
+            npm.cmd ci --prefix frontend --no-audit --no-fund *> $null
+            npm.cmd ci --prefix desktop --no-audit --no-fund *> $null
+          } catch { throw 'Dependency setup failed.' }
+
+      - name: Freeze and probe RF2 worker
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          try {
+            .\backend\build-backend.ps1 *> $null
+            .\backend\test-backend.ps1 *> $null
+          } catch { throw 'Freeze or worker probe failed.' }
+
+      - name: Build unsigned unpacked desktop
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          try {
+            npm.cmd run pack --prefix desktop -- --win --x64 --publish never *> $null
+            Get-FileHash desktop\dist\win-unpacked\resources\app.asar, backend\dist\redactflow-backend\redactflow-backend.exe |
+              ForEach-Object { Write-Host "$([IO.Path]::GetFileName($_.Path)) $($_.Hash)" }
+          } catch { throw 'Desktop packaging failed.' }
+
+      # Connected runner. Exercise the UI without copying or distributing output.
+      - name: Import, mask, review, prepare export and restore synthetic TXT
+        timeout-minutes: 6
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          try {
+            node desktop\check-windows.js *> $null
+            Write-Host "Synthetic round trip passed for $env:GITHUB_SHA"
+          } catch { throw 'Windows smoke failed.' }
