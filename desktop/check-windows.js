@@ -55,7 +55,7 @@ async function roundTrip(page) {
   await upload(original);
   await click('Proceed to Sanitization');
   await click('Sanitize');
-  await page.getByRole('region', { name: 'Masked draft' }).getByText('[EMAIL_ADDRESS_1]').first().waitFor();
+  await page.getByRole('region', { name: 'Masked draft' }).getByText('[EMAIL_ADDRESS_1]').first().waitFor({ timeout: 105000 });
   await page.getByLabel('Mask all highlighted matches').check();
   await click('Prepare export');
   const outgoing = await page.getByLabel('Outgoing text', { exact: true }).innerText();

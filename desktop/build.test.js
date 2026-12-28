@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
-test('pack, dist and dist:win require the backend and stage fresh renderer files before packaging', t => {
+test('pack, dist and dist:win require the backend and stage fresh renderer files before packaging', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'redactflow-build-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const desktop = path.join(root, 'desktop');
@@ -77,11 +77,31 @@ test('pack, dist and dist:win require the backend and stage fresh renderer files
   assert.equal(fs.readFileSync(renderer, 'utf8'), 'previous');
   assert.equal(fs.existsSync(marker), false);
 
+  const html = '<script type="module" src="./assets/app.js"></script>' +
+    '<link rel="stylesheet" href="./assets/app.css"><div id="root"></div>';
   fs.writeFileSync(frontendBuild, `
     const fs = require('node:fs');
-    fs.mkdirSync('dist', { recursive: true });
-    fs.writeFileSync('dist/index.html', 'fresh');
+    if (process.env.VITE_BACKEND_URL !== '') throw Error();
+    fs.mkdirSync('dist/assets', { recursive: true });
+    fs.writeFileSync('dist/index.html', process.env.EMPTY_INDEX ? '' : ${JSON.stringify(html)});
+    if (!process.env.EMPTY_INDEX) {
+      fs.writeFileSync('dist/assets/app.js', 'fresh');
+      fs.writeFileSync('dist/assets/app.css', '@font-face{src:url(./inter.woff2)}');
+      fs.copyFileSync('src/assets/inter/inter-latin-wght-normal.woff2', 'dist/assets/inter.woff2');
+      fs.cpSync('public/licenses', 'dist/licenses', { recursive: true });
+      if (process.env.OMIT) fs.unlinkSync('dist/' + process.env.OMIT);
+    }
   `);
+  const receipt = path.join(root, 'backend/dist/renderer.sha256');
+  for (const invalid of [{ EMPTY_INDEX: '1' }, { OMIT: 'assets/app.js' },
+    { OMIT: 'assets/inter.woff2' }, { OMIT: 'licenses/Inter-Fontsource.txt' }]) {
+    fs.writeFileSync(receipt, 'previous');
+    const result = run('pack', { ...process.env, ...invalid });
+    assert.notEqual(result.status, 0);
+    assert.equal(fs.readFileSync(renderer, 'utf8'), 'previous');
+    assert.equal(fs.existsSync(receipt), false);
+    assert.equal(fs.existsSync(marker), false);
+  }
   // Inject a deterministic mid-copy error even on Windows or as root.
   const fault = path.join(desktop, 'fail-copy.cjs');
   fs.writeFileSync(fault, `
@@ -114,26 +134,46 @@ test('pack, dist and dist:win require the backend and stage fresh renderer files
     fs.writeFileSync(backend, 'inert fixture');
     const built = run(script);
     assert.equal(built.status, 0, built.stdout + built.stderr);
-    assert.equal(fs.readFileSync(marker, 'utf8'), flag + ' fresh');
+    assert.equal(fs.readFileSync(marker, 'utf8'), flag + ' ' + html);
     const context = { electronPlatformName: 'win32', appOutDir: path.join(desktop, 'dist') };
     const config = require(path.join(desktop, 'package.json')).build;
     const beforePack = require(path.join(desktop, config.beforePack));
     const afterPack = require(path.join(desktop, config.afterPack));
     const copy = path.join(context.appOutDir, 'resources/backend');
     fs.cpSync(path.dirname(backend), copy, { recursive: true });
-    // Model ASAR reads using a separate copy, keeping npm test dependency-free.
+    // Exercise real archives when installed, with a directory stand-in in dependency-free CI.
+    let library;
+    try { library = require.resolve('@electron/asar'); } catch {}
+    const real = library && require(library);
     const asar = path.join(desktop, 'node_modules/@electron/asar');
     fs.mkdirSync(asar, { recursive: true });
-    fs.writeFileSync(path.join(asar, 'index.js'), `
+    fs.writeFileSync(path.join(asar, 'index.js'), real ? 'module.exports = require(' + JSON.stringify(library) + ')' : `
+      const fs = require('node:fs');
+      const path = require('node:path');
+      const tree = dir => ({ files: Object.fromEntries(fs.readdirSync(dir).map(name => {
+        const file = path.join(dir, name);
+        return [name, fs.statSync(file).isDirectory() ? tree(file) : { size: fs.statSync(file).size }];
+      })) });
+      exports.uncache = () => {};
+      exports.getRawHeader = archive => ({ header: tree(archive) });
       exports.extractFile = (archive, file) =>
         require('node:fs').readFileSync(require('node:path').join(archive, file));
     `);
     const archive = path.join(context.appOutDir, 'resources/app.asar');
+    const source = real ? path.join(desktop, 'archive-source') : archive;
+    const pack = async () => { if (real) await real.createPackage(source, archive); };
     for (const file of [...beforePack.shell, 'renderer']) {
-      fs.cpSync(path.join(desktop, file), path.join(archive, file), { recursive: true });
+      fs.cpSync(path.join(desktop, file), path.join(source, file), { recursive: true });
     }
+    await pack();
     afterPack(context);
-    fs.writeFileSync(path.join(archive, 'renderer/index.html'), 'old');
+    const extra = path.join(source, 'renderer/obsolete.js');
+    fs.writeFileSync(extra, 'extra');
+    await pack();
+    assert.throws(() => afterPack(context), /inventory/);
+    fs.unlinkSync(extra);
+    fs.writeFileSync(path.join(source, 'renderer/index.html'), 'old');
+    await pack();
     assert.throws(() => afterPack(context), /Packaged desktop files/);
     fs.writeFileSync(path.join(copy, 'redactflow-backend.exe'), 'old');
     assert.throws(() => afterPack(context), /Stale or incomplete/);

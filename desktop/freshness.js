@@ -93,9 +93,46 @@ function begin() {
   return verify();
 }
 
-function stage(expected) {
+// Match this project's Vite output contract, not arbitrary HTML or CSS.
+function validateRenderer(directory) {
+  function read(file) {
+    const data = fs.readFileSync(path.join(directory, file));
+    requireMatch(data.length > 0);
+    return data;
+  }
+  const html = read('index.html').toString();
+  requireMatch(html.includes('<div id="root"></div>'));
+  const scripts = html.match(/<script\b[^>]*>/g) || [];
+  const styles = html.match(/<link\b[^>]*rel="stylesheet"[^>]*>/g) || [];
+  requireMatch(scripts.length > 0 && styles.length > 0);
+  for (const tag of scripts) {
+    const src = tag.match(/ src="\.\/(assets\/[\w.-]+\.js)"/);
+    requireMatch(src && tag.includes('type="module"') && read(src[1]).toString().trim());
+  }
+  const font = fs.readFileSync(path.join(root, 'frontend/src/assets/inter/inter-latin-wght-normal.woff2'));
+  let found = false;
+  for (const tag of styles) {
+    const href = tag.match(/ href="\.\/(assets\/[\w.-]+\.css)"/);
+    requireMatch(href);
+    const css = read(href[1]).toString();
+    requireMatch(css.trim());
+    for (const [, name] of css.matchAll(/url\(["']?\.\/([\w.-]+\.woff2)["']?\)/g)) {
+      requireMatch(read('assets/' + name).equals(font));
+      found = true;
+    }
+  }
+  requireMatch(found);
+  for (const notice of ['licenses/Inter.txt', 'licenses/Inter-Fontsource.txt']) {
+    requireMatch(read(notice).equals(fs.readFileSync(path.join(root, 'frontend/public', notice))));
+  }
+}
+
+function stage(expected, staging) {
   const fresh = digest(vite);
-  requireMatch(expected === verify() && fresh === digest(renderer));
+  requireMatch(expected === verify() && fresh === digest(staging));
+  validateRenderer(staging);
+  fs.rmSync(renderer, { recursive: true, force: true });
+  fs.renameSync(staging, renderer);
   fs.writeFileSync(staged, expected + ':' + fresh);
 }
 
