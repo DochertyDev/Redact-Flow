@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useDropzone, FileRejection } from 'react-dropzone';
 import { FileText, UploadCloud, XCircle, Download, WandSparkles, Type, Upload, Copy } from 'lucide-react';
-import { useAppStore } from '../../store/useAppStore';
+import { checkSession, useAppStore } from '../../store/useAppStore';
 import { Button } from '../common/Button';
 import { Card } from '../common/Card';
 
@@ -13,7 +13,7 @@ import type { ReplyReport } from '../../types';
 
 export const DetokenizationView: React.FC = () => {
   const [namespace, selectExport] = useState('');
-  const { activeCopy, exports, retainExports, tokenMapId, detokenizedText, llmOutput, isLoading, copyText, beginRequest, setLlmOutput: updateReply, setDetokenizedText, setError, failReview, currentDocument, goToNextStep } = useAppStore();
+  const { activeCopy, exports, forgetExport, tokenMapId, detokenizedText, llmOutput, isLoading, copyText, beginRequest, setLlmOutput: updateReply, setDetokenizedText, setError, failReview, currentDocument, goToNextStep } = useAppStore();
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileContent, setFileContent] = useState<string | null>(null);
   const [pastedText, setPastedText] = useState<string>(llmOutput);
@@ -41,6 +41,13 @@ export const DetokenizationView: React.FC = () => {
     setReport(null);
     updateReply(text);
   }, [updateReply]);
+  useEffect(() => {
+    if (namespace && !exports.some(item => item.namespace === namespace)) {
+      selectExport('');
+      setReport(null);
+      setFeedback(null);
+    }
+  }, [exports, namespace]);
   const MAX_CHAR_LIMIT = 3000000;
 
   const onDrop = useCallback(async (acceptedFiles: File[], fileRejections: FileRejection[]) => {
@@ -146,16 +153,16 @@ export const DetokenizationView: React.FC = () => {
     const request = beginRequest();
     try {
       const response = await apiService.detokenize(tokenMapId, namespace, llmOutput);
-      if (request.current()) {
+      if (request.current() && await checkSession(namespace) && request.current()) {
         setReport(response.report);
-        if (response.replacements) setDetokenizedText(response.detokenized_text);
+        if (response.replacements) setDetokenizedText(response.detokenized_text, namespace);
       }
     } catch (err: unknown) {
       if (!request.current()) return;
       if (err instanceof ReplyMismatch) setReport(err.report);
       else if (err instanceof SessionExpired) failReview(recoveryMessage(err));
       else if (err instanceof ExportUnavailable) {
-        retainExports(exports.filter(item => item.namespace !== namespace).map(item => item.namespace));
+        forgetExport(namespace);
         selectExport('');
         setError('This export is no longer available. Return to review, prepare a new export and request a new reply.');
       } else setError(recoveryMessage(err));
@@ -175,25 +182,32 @@ export const DetokenizationView: React.FC = () => {
     setLlmOutput(fixed);
   };
 
-  const hasResult = !!detokenizedText && !!currentDocument && !isLoading;
-  const canShare = hasResult && !activeCopy;
-  const handleDownloadDetokenized = () => {
+  const hasResult = !!detokenizedText && !!currentDocument;
+  const canShare = hasResult && !activeCopy && !isLoading;
+  const shareResult = async (action: 'copy' | 'download') => {
     if (!canShare) return;
+    setFeedback(null);
+    const request = beginRequest();
+    try {
+      if (!await checkSession(namespace) || !request.current()) return;
+    } finally {
+      request.finish();
+    }
+    if (navigator.userActivation && !navigator.userActivation.isActive) {
+      return notify('The browser interaction timed out during verification. Try again.', true);
+    }
+    if (action === 'copy') {
+      return copyText(detokenizedText,
+        () => notify('Sensitive restored text copied to clipboard.'),
+        () => notify('Failed to copy text to clipboard. Try again or download the file.', true),
+      );
+    }
     try {
       downloadTextFile(detokenizedText, 'restored.txt');
       notify('Sensitive download requested. Check your browser for completion.');
     } catch {
       notify('Could not start the download. Check your browser and try again.', true);
     }
-  };
-
-  const handleCopyDetokenized = () => {
-    if (!canShare) return;
-    setFeedback(null);
-    void copyText(detokenizedText,
-      () => notify('Sensitive restored text copied to clipboard.'),
-      () => notify('Failed to copy text to clipboard. Try again or download the file.', true),
-    );
   };
 
   return (
@@ -336,11 +350,11 @@ export const DetokenizationView: React.FC = () => {
             {detokenizedText || 'Restored text will appear here.'}
           </div>
           <div className="flex gap-2 flex-wrap">
-            <Button small onClick={handleCopyDetokenized} disabled={!hasResult}
+            <Button small onClick={() => void shareResult('copy')} disabled={!hasResult}
               aria-disabled={!canShare} className="min-h-11 aria-disabled:opacity-50" variant="secondary">
               <Copy className="mr-2" size={16} />Copy sensitive text
             </Button>
-            <Button small className="min-h-11" onClick={handleDownloadDetokenized} disabled={!canShare} variant="secondary">
+            <Button small className="min-h-11" onClick={() => void shareResult('download')} disabled={!hasResult || !!activeCopy} aria-disabled={!canShare} variant="secondary">
               <Download className="mr-2" size={16} />Download sensitive file
             </Button>
           </div>

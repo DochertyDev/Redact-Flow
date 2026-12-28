@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Copy, Download, ArrowRight } from 'lucide-react';
-import { useAppStore } from '../../store/useAppStore';
-import { apiService, recoveryMessage, SessionExpired } from '../../services/api';
+import { checkSession, useAppStore } from '../../store/useAppStore';
 import { downloadTextFile } from '../../utils/fileReader';
 import { Button } from '../common/Button';
 
@@ -10,7 +9,7 @@ const instruction = 'Preserve every [RF:…] placeholder exactly as written, inc
 export function OutgoingReview({ prepare }: { prepare: () => void }) {
   const {
     tokens, currentDocument, exposed, decisions, decide, prepared, approved, approve,
-    beginRequest, tokenMapId, retainExports, failReview, activeCopy, copyText, isLoading, popupState, setSuccessMessage, setError, exports, goToNextStep,
+    beginRequest, tokenMapId, activeCopy, copyText, isLoading, popupState, setSuccessMessage, setError, exports, goToNextStep,
   } = useAppStore();
   const preview = useRef<HTMLPreElement>(null);
   const busy = isLoading || !!popupState || !!activeCopy;
@@ -32,17 +31,7 @@ export function OutgoingReview({ prepare }: { prepare: () => void }) {
 
     // Point-in-time check only. A session can still expire after the response.
     try {
-      const retained = await apiService.retainedExports(tokenMapId);
-      if (!ownsPreview()) return;
-      retainExports(retained);
-      if (!retained.includes(prepared.namespace)) {
-        return setError('This export is no longer available. Prepare and approve a new export before sharing.');
-      }
-    } catch (error) {
-      if (!ownsPreview()) return;
-      if (error instanceof SessionExpired) return failReview(recoveryMessage(error));
-      retainExports(null);
-      return setError('Could not verify this export. Check the connection, then prepare and approve a new export.');
+      if (!await checkSession(prepared.namespace) || !ownsPreview()) return;
     } finally {
       // Release request ownership before copyText takes over clipboard feedback.
       request.finish();

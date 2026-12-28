@@ -3,7 +3,7 @@ import { TokenHighlight } from '../Sanitize/TokenHighlight';
 import { TokenSidebar } from './TokenSidebar';
 import { Toast } from '../common/Toast';
 import React, { useState, useRef, useMemo } from 'react';
-import { retireMap, useAppStore } from '../../store/useAppStore';
+import { checkSession, retireMap, useAppStore } from '../../store/useAppStore';
 import './review.css';
 import { highlightTokens } from '../../utils/textHighlighter';
 import { apiService, InvalidScan, SessionExpired, recoveryMessage } from '../../services/api';
@@ -12,7 +12,7 @@ import { Eye, EyeOff, Highlighter, KeyRound, ScanText, UserRound } from 'lucide-
 
 export const ReviewPanel: React.FC = () => {
   const {
-    sanitizedText, revision, prepared, publishExport, retainExports, setError, exports,
+    sanitizedText, revision, prepared, publishExport, setError,
     tokens,
     tokenMapId,
     currentDocument,
@@ -179,25 +179,15 @@ export const ReviewPanel: React.FC = () => {
     const request = beginRequest();
     try {
       const snapshot = await apiService.prepare(tokenMapId, revision, currentDocument.text, tokens);
-      if (request.current()) publishExport(snapshot);
+      if (request.current() && await checkSession(snapshot.namespace) && request.current() &&
+          useAppStore.getState().clock?.revision === revision) publishExport(snapshot);
     } catch (error) {
       if (!request.current()) return;
       if (error instanceof SessionExpired) return failReview(recoveryMessage(error));
       // A lost response may still have consumed a retention slot. Never retry issuance.
-      if (exports.length) {
-        try {
-          const retained = await apiService.retainedExports(tokenMapId);
-          if (!request.current()) return;
-          retainExports(retained);
-          if (prepared && !retained.includes(prepared.namespace)) {
-            return setError('Preparation could not be confirmed and the previous preview is no longer available. Prepare a new export before sharing.');
-          }
-        } catch (checkError) {
-          if (!request.current()) return;
-          if (checkError instanceof SessionExpired) return failReview(recoveryMessage(checkError));
-          retainExports(null);
-          return setError('Could not verify earlier exports. Prepare again before sharing. Earlier replies still require a live export.');
-        }
+      if (!await checkSession() || !request.current()) return;
+      if (prepared && !useAppStore.getState().prepared) {
+        return setError('Preparation could not be confirmed and the previous preview is no longer available. Prepare a new export before sharing.');
       }
       setError(recoveryMessage(error));
     } finally {
@@ -263,7 +253,10 @@ export const ReviewPanel: React.FC = () => {
           <div className="review-bar">
             {isLoading && !sanitizedText && window.electron && <button onClick={() => {
               failReview('Scan cancelled. Your original is still here.');
-              void window.electron?.cancel().catch(() => setError('Could not confirm cancellation. Close the app before continuing.'));
+              const cancelled = useAppStore.getState();
+              void window.electron?.cancel().catch(() => {
+                if (useAppStore.getState() === cancelled) setError('Could not confirm cancellation. Close the app before continuing.');
+              });
             }}>Cancel scan</button>}
             {!sanitizedText ? <button className="review-primary" onClick={handleSanitize} disabled={!currentDocument || isLoading}>
               <ScanText size={18} />{isLoading ? 'Scanning…' : 'Sanitize'}

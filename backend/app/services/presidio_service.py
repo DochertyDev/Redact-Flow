@@ -4,6 +4,8 @@ from collections import defaultdict
 from copy import copy
 from typing import Dict, List, Optional, Tuple
 
+from app import offline_suffixes  # Configure email validation before importing Presidio.
+
 from presidio_analyzer import AnalyzerEngine, RecognizerResult
 from presidio_anonymizer import AnonymizerEngine
 

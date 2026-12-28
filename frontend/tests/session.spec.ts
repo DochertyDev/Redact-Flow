@@ -11,7 +11,7 @@ const scan = (id: string, text: string) => ({
 
 async function review(page: Page, text: string) {
   const namespace = 'c'.repeat(32);
-  await page.route('**/api/exports/retained', route => route.fulfill({ json: [namespace] }));
+  await page.route('**/api/session/status', route => route.fulfill({ json: { revision: 1, expires_in_ms: 60000, retained: [namespace] } }));
   await page.route('**/api/exports', route => route.fulfill({ json: {
     namespace, revision: 1, limit: 10, retained: [namespace], payload: '[RF:' + namespace + ':1]',
   } }));
@@ -191,4 +191,80 @@ test('leaving and returning to review invalidates pending clipboard feedback', a
   await button(page, 'Previous Step').click();
   await page.evaluate(() => window.dispatchEvent(new Event('copy-failure')));
   await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('expiry clears restored output and ignores a dispatched clipboard completion', async ({ page }) => {
+  await page.clock.install();
+  await page.route('**/api/sanitize', route => route.fulfill({ json: scan(oldId, 'old') }));
+  await page.route('**/api/detokenize', route => route.fulfill({ json: {
+    report: { altered: 0, unknown: 0, repairable: 0, first_line: 0, unused: 0, missing_repeats: 0 },
+    replacements: 1, detokenized_text: 'restored marker',
+  } }));
+  await page.goto('/');
+  await review(page, 'old');
+  const reply = await prepare(page);
+  await button(page, 'Restore reply').click();
+  await select(page);
+  await button(page, 'Switch to Paste Text').click();
+  await page.locator('textarea').fill(reply);
+  await button(page, 'Detokenize').click();
+  await expect(page.getByText('restored marker')).toBeVisible();
+  await deferCopy(page);
+  await button(page, 'Copy sensitive text').click();
+  await expect(page.getByText('Copying…')).toBeVisible();
+  await page.clock.fastForward(61000);
+  await expect(page.getByRole('alert')).toContainText('session expired');
+  await page.evaluate(() => window.dispatchEvent(new Event('copy-failure')));
+  await expect(page.getByText('restored marker')).toHaveCount(0);
+  await expect(page.getByRole('alert')).not.toContainText('Failed to copy');
+  await expect(button(page, 'Restore reply')).toBeDisabled();
+  await expect(button(page, 'Sanitize')).toBeEnabled();
+});
+
+test('an older status response cannot undo a foreground verification', async ({ page }) => {
+  await page.route('**/api/sanitize', route => route.fulfill({ json: scan(oldId, 'old') }));
+  await page.goto('/');
+  await review(page, 'old');
+  await prepare(page);
+  const release = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  await page.route('**/api/session/status', async route => {
+    started.resolve();
+    await release.promise;
+    await route.fulfill({ json: { revision: 1, expires_in_ms: 0, retained: [] } });
+  }, { times: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await started.promise;
+  await page.evaluate(() => { navigator.clipboard.writeText = async () => {}; });
+  await button(page, 'Copy Sanitized Text').click();
+  await expect(page.getByRole('status')).toContainText('copied');
+  const done = page.waitForEvent('requestfinished', request => request.url().endsWith('/session/status'));
+  release.resolve();
+  await done;
+  await expect(button(page, 'Copy Sanitized Text')).toBeEnabled();
+  await expect(page.getByRole('timer')).toContainText('Revision 1');
+});
+
+test('revision drift withdraws approval but keeps a known retained reply restorable', async ({ page }) => {
+  await page.route('**/api/sanitize', route => route.fulfill({ json: scan(oldId, 'old') }));
+  await page.goto('/');
+  await review(page, 'old');
+  const reply = await prepare(page);
+  await page.route('**/api/session/status', route => route.fulfill({ json: {
+    revision: 2, expires_in_ms: 120000, retained: ['c'.repeat(32), 'a'.repeat(32)],
+  } }));
+  await page.route('**/api/detokenize', route => route.fulfill({ json: {
+    report: { altered: 0, unknown: 0, repairable: 0, first_line: 0, unused: 0, missing_repeats: 0 },
+    replacements: 1, detokenized_text: 'restored marker',
+  } }));
+  await button(page, 'Copy Sanitized Text').click();
+  await expect(page.getByRole('timer')).toContainText('Revision 2');
+  await expect(page.getByLabel('Outgoing text', { exact: true })).toHaveCount(0);
+  await button(page, 'Restore reply').click();
+  await expect(page.getByRole('option')).toHaveCount(2);
+  await select(page);
+  await button(page, 'Switch to Paste Text').click();
+  await page.locator('textarea').fill(reply);
+  await button(page, 'Detokenize').click();
+  await expect(page.getByText('restored marker')).toBeVisible();
 });

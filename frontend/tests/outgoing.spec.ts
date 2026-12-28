@@ -51,7 +51,7 @@ test('only approved plain text reaches the clipboard and file, including whitesp
   // Starting verification clears the previous denial before any clipboard write.
   const release = Promise.withResolvers<void>();
   const verified = Promise.withResolvers<void>();
-  await page.route('**/api/exports/retained', async route => {
+  await page.route('**/api/session/status', async route => {
     const response = await route.fetch();
     verified.resolve();
     await release.promise;
@@ -120,7 +120,7 @@ test('zero findings still require approval and reset forgets it', async ({ page 
   }
 });
 
-for (const stage of ['exports', 'exports/retained']) {
+for (const stage of ['exports', 'session/status']) {
   test('late ' + stage + ' response cannot revive an approved session', async ({ page }) => {
     const moduleRequest = page.waitForRequest(/\/src\/store\/useAppStore\.ts(\?|$)/);
     await scan(page, 'hello there');
@@ -129,7 +129,7 @@ for (const stage of ['exports', 'exports/retained']) {
     await approval(page).check();
     const release = Promise.withResolvers<void>();
     const paused = Promise.withResolvers<void>();
-    if (stage === 'exports/retained') await page.route('**/api/exports', route => route.abort());
+    if (stage === 'session/status') await page.route('**/api/exports', route => route.abort());
     await page.route('**/api/' + stage, async route => {
       const response = await route.fetch();
       paused.resolve();
@@ -192,7 +192,7 @@ for (const scenario of ['deleted', 'expired', 'evicted', 'offline', 'invalid', '
     });
     const pause = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    const endpoint = '**/api/exports/retained';
+    const endpoint = '**/api/session/status';
     if (scenario === 'expired') {
       await page.waitForTimeout(6100);
     } else if (scenario === 'deleted') {
@@ -215,14 +215,14 @@ for (const scenario of ['deleted', 'expired', 'evicted', 'offline', 'invalid', '
 
     const copy = button(page, 'Copy Sanitized Text');
     const download = button(page, 'Download Sanitized File');
-    await (['expired', 'invalid', 'evicted'].includes(scenario) ? download : copy).click();
+    if (scenario !== 'expired') await (['invalid', 'evicted'].includes(scenario) ? download : copy).click();
     if (scenario === 'late') {
       await pause.promise;
       await expect(copy).toBeDisabled();
       await expect(download).toBeDisabled();
       await expect(button(page, 'Prepare another export')).toBeDisabled();
       await page.evaluate(async path => (await import(path)).useAppStore.getState().resetState(), storePath);
-      const finished = page.waitForEvent('requestfinished', r => r.url().endsWith('/exports/retained'));
+      const finished = page.waitForEvent('requestfinished', r => r.url().endsWith('/session/status'));
       release.resolve();
       await finished;
       await expect(page.getByRole('alert')).toHaveCount(0);

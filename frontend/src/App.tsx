@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Info } from 'lucide-react';
-import { useAppStore } from './store/useAppStore';
+import { SessionTimer } from './components/Layout/SessionTimer';
+import { checkSession, useAppStore } from './store/useAppStore';
 import { Header } from './components/Layout/Header';
 import { StepNavigator } from './components/Layout/StepNavigator';
 import { FileUpload } from './components/Upload/FileUpload';
@@ -11,7 +12,10 @@ import { ManualTokenizationPopup } from './components/common/ManualTokenizationP
 import { Document } from './types';
 
 function App() {
-  const { currentStep, goToNextStep, setCurrentDocument, error, cleanupWarning, dismissCleanupWarning } = useAppStore();
+  const {
+    clock, unavailable, revision, currentDocument, tokenMapId, currentStep, goToNextStep,
+    setCurrentDocument, error, cleanupWarning, dismissCleanupWarning, resetState,
+  } = useAppStore();
   const [isDescriptionExpanded, setIsDescriptionExpanded] = useState(false);
 
   const handleFileSelect = (doc: Document | null) => {
@@ -57,7 +61,7 @@ function App() {
       case 1:
         return <FileUpload onFileSelect={handleFileSelect} onProceed={handleProceedToSanitize} />;
       case 2:
-        return <ReviewPanel />;
+        return <ReviewPanel key={tokenMapId} />;
       case 3:
         return <DetokenizationView />;
       case 4:
@@ -72,6 +76,7 @@ function App() {
       {currentStep !== 2 && <Header />}
       <StepNavigator />
       <main className={currentStep === 2 ? undefined : "container mx-auto p-4 pt-6 pb-12"}>
+        <SessionTimer />
         {stepContent[currentStep] && (
           <>
             <div className="flex items-center justify-center gap-2 mb-6">
@@ -104,7 +109,20 @@ function App() {
             {error}
           </div>
         )}
-        {renderStepComponent()}
+        {unavailable || (currentStep === 2 && clock && clock.revision !== revision) ? (
+          <div className="mx-auto max-w-2xl p-4">
+            {unavailable ? (
+              <button className="underline min-h-11" onClick={() => void checkSession()}>Retry session check</button>
+            ) : (
+              <p role="alert">The document changed elsewhere. Restore a retained reply or change document to start again.</p>
+            )}
+            {currentStep === 2 ? (
+              <div role="region" aria-label="Original text" className="whitespace-pre-wrap break-words">{currentDocument?.text}</div>
+            ) : (
+              <button className="ml-4 underline min-h-11" onClick={resetState}>Start over</button>
+            )}
+          </div>
+        ) : (!tokenMapId || clock) && renderStepComponent()}
       </main>
       <ManualTokenizationPopup />
     </div>

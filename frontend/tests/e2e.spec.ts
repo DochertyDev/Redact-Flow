@@ -231,7 +231,7 @@ test('confirmed eviction clears selection and matching preview without falling b
 
 test('failed retention check withdraws preview and later success prunes stale choices', async ({ page }) => {
   await prepare(page);
-  await page.route('**/api/exports/retained', route => route.abort(), { times: 1 });
+  await page.route('**/api/session/status', route => route.abort(), { times: 1 });
   await page.route('**/api/exports', async route => {
     // Simulate other publications while the client cannot read the result.
     for (let i = 0; i < 9; i++) expect((await route.fetch()).ok()).toBeTruthy();
@@ -239,6 +239,8 @@ test('failed retention check withdraws preview and later success prunes stale ch
   }, { times: 1 });
   await page.getByRole('button', { name: 'Prepare another export' }).click();
   await expect(page.getByRole('alert')).toContainText('Could not verify');
+  await expect(page.getByRole('button', { name: 'Restore reply' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Retry session check' }).click();
   await expect(page.getByRole('button', { name: 'Copy Sanitized Text' })).toBeDisabled();
   const next = page.getByRole('button', { name: 'Restore reply' });
   await expect(next).toBeEnabled();
@@ -392,4 +394,38 @@ test('retry and repeat sensitive actions by keyboard without leaving the reply',
   await select(page);
   await button('Detokenize').press('Enter');
   await expect(copy).toBeEnabled();
+});
+
+test('a cached restore cannot be handed off after eviction or an unavailable status', async ({ page }) => {
+  const issued = page.waitForRequest('**/api/exports');
+  const reply = await prepare(page);
+  const request = await issued;
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  await click('Restore reply');
+  await select(page);
+  await click('Switch to Paste Text');
+  await page.locator('textarea').fill(reply);
+  await click('Detokenize');
+  const result = page.getByText(original, { exact: true });
+  await expect(result).toBeVisible();
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { document.body.dataset.shared = 'copy'; };
+    HTMLAnchorElement.prototype.click = () => { document.body.dataset.shared = 'download'; };
+  });
+  await page.route('**/api/session/status', route => route.abort(), { times: 1 });
+  await click('Copy sensitive text');
+  await expect(page.getByRole('alert')).toContainText('Could not verify');
+  await expect(result).toHaveCount(0);
+  await click('Retry session check');
+  await select(page);
+  await click('Detokenize');
+  await expect(result).toBeVisible();
+  for (let i = 0; i < 10; i++) {
+    expect((await page.request.post(request.url(), { data: request.postDataJSON() })).ok()).toBeTruthy();
+  }
+  await click('Download sensitive file');
+  await expect(page.getByRole('alert')).toContainText('no longer available');
+  await expect(result).toHaveCount(0);
+  await expect(page.getByRole('combobox')).toHaveValue('');
+  expect(await page.locator('body').getAttribute('data-shared')).toBeNull();
 });
